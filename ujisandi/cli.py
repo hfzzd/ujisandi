@@ -12,6 +12,7 @@ import json
 import sys
 
 from . import __version__
+from .hashid import kenali_hash
 from .kekuatan import nilai
 
 LABEL_SKENARIO = {
@@ -66,6 +67,37 @@ def _perintah_nilai(args):
     return 0 if hasil.skor >= 3 else 1
 
 
+def _tampil_hash(hasil):
+    baris = ["Format yang paling mungkin:"]
+    for i, kandidat in enumerate(hasil.kandidat):
+        penanda = ">" if i == 0 else "-"
+        baris.append(
+            f"  {penanda} {kandidat.nama} "
+            f"(keyakinan {kandidat.keyakinan}) — {kandidat.keterangan}")
+    if hasil.catatan:
+        baris += ["", "Catatan:"]
+        baris += [f"  - {c}" for c in hasil.catatan]
+    return "\n".join(baris)
+
+
+def _perintah_kenali_hash(args):
+    teks = args.hash
+    if teks == "-":
+        teks = sys.stdin.read()
+    try:
+        hasil = kenali_hash(teks)
+    except ValueError as exc:
+        # Pesan galat dari hashid tidak pernah menggaungkan masukan,
+        # jadi aman dicetak apa adanya (termasuk untuk masukan ber-ANSI).
+        print(f"Galat: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(hasil.ke_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(_tampil_hash(hasil))
+    return 0
+
+
 def buat_parser():
     parser = argparse.ArgumentParser(
         prog="ujisandi",
@@ -86,6 +118,16 @@ def buat_parser():
         help="nama/kota/tanggal yang berkaitan denganmu, dipisah koma, "
              "agar ikut diperiksa")
     p_nilai.set_defaults(fungsi=_perintah_nilai)
+
+    p_hash = sub.add_parser(
+        "kenali-hash",
+        help="kenali format satu hash (MD5/SHA/bcrypt/argon2/dll.)")
+    p_hash.add_argument(
+        "hash", metavar="HASH",
+        help="hash yang dikenali, atau - untuk membaca dari stdin")
+    p_hash.add_argument("--json", action="store_true",
+                        help="keluaran JSON")
+    p_hash.set_defaults(fungsi=_perintah_kenali_hash)
     return parser
 
 
