@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ujisandi"
+version = "0.1.0"
+description = "Auditor kekuatan kata sandi dan hash offline berbahasa Indonesia — tanpa mengirim kata sandi ke mana pun. CLI Python."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [{ name = "Hafizd Ammar" }]
+
+[project.scripts]
+ujisandi = "ujisandi.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ujisandi*"]
