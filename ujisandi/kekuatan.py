@@ -214,9 +214,17 @@ def _kandidat_pengulangan(sandi, temuan):
 
 def _kandidat_tanggal(sandi, temuan):
     tahun = re.search(r"(19|20)\d{2}", sandi)
+    # Tanggal utuh saja: berstrip (17-08-1945 / 1945-08-17) atau rapat
+    # 8 digit (17081945). Pemisah yang opsional membuat regex lama
+    # berhenti di tengah ("17-08") dan tanggal berstrip dinilai kuat.
     tanggal = re.search(
-        r"\b(0?[1-9]|[12]\d|3[01])[-/._ ]?(0?[1-9]|1[0-2])[-/._ ]?"
-        r"((19|20)\d{2}|\d{2})\b", sandi)
+        r"(?<!\d)(?:"
+        r"(?:0?[1-9]|[12]\d|3[01])[-/._ ](?:0?[1-9]|1[0-2])[-/._ ]"
+        r"(?:(?:19|20)\d{2}|\d{2})"
+        r"|(?:19|20)\d{2}[-/._ ](?:0?[1-9]|1[0-2])[-/._ ]"
+        r"(?:0?[1-9]|[12]\d|3[01])"
+        r"|(?:0[1-9]|[12]\d|3[01])(?:0[1-9]|1[0-2])(?:19|20)\d{2}"
+        r")(?!\d)", sandi)
     if tanggal:
         temuan.append(Temuan(
             "tanggal",
