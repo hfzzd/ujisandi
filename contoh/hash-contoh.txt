@@ -1,0 +1,24 @@
+# Hash contoh untuk mencoba `kenali-hash`.
+#
+# PERINGATAN: semua hash di bawah ini berasal dari kata sandi contoh yang
+# publik dan lemah ("hello", "password", dan contoh baku dari dokumentasi
+# OpenBSD/RFC 9106). Jangan pernah memakai kata sandi seperti ini, dan
+# jangan menaruh hash asli milikmu di berkas contoh mana pun.
+#
+# Cara mencoba (satu hash per perintah):
+#   python3 -m ujisandi kenali-hash 5d41402abc4b2a76b9719d911017c592
+
+# MD5 dari "hello" — hash cepat tanpa salt, tidak layak untuk kata sandi
+5d41402abc4b2a76b9719d911017c592
+
+# SHA-256 dari "password" — juga hash cepat tanpa salt
+5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8
+
+# MySQL41 dari "password" — format lama MySQL 4.1+
+*2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19
+
+# bcrypt — contoh baku dari dokumentasi OpenBSD, faktor biaya 10
+$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy
+
+# argon2id — contoh dari RFC 9106 (memori 64 MiB, 3 putaran, paralelisme 4)
+$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$RdescudvJCsgt3ub+b+dWRWJTmaaJObG
