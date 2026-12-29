@@ -72,9 +72,17 @@ def variasi(kata, akhiran=AKHIRAN_BAWAAN, pakai_mangling=True):
         terlihat.add(teks)
         yield teks, aturan
 
-    for teks, aturan in bentuk:
-        if aturan not in ("huruf-kecil", "kapital-awal", "leet"):
-            continue
+    # Basis akhiran diturunkan langsung (bukan dari daftar bentuk yang
+    # sudah dideduplikasi): kata yang sudah huruf kecil bentuk "asli"-nya
+    # sama dengan "huruf-kecil", dan variasi huruf-kecil+akhirannya tetap
+    # harus dicoba.
+    kecil = kata.lower()
+    basis_akhiran = [
+        (kecil, "huruf-kecil"),
+        (kecil.capitalize(), "kapital-awal"),
+        (kecil.translate(_LEET), "leet"),
+    ]
+    for teks, aturan in basis_akhiran:
         for sufiks in akhiran:
             kandidat = teks + sufiks
             if kandidat not in terlihat:
