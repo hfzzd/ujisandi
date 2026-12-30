@@ -1,7 +1,10 @@
 """Unit test antarmuka baris perintah (kode keluar 0/1/2)."""
 
+import hashlib
 import io
 import json
+import os
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -91,6 +94,124 @@ class TestPerintahKenaliHash(unittest.TestCase):
         self.assertEqual(kode, 2)
         self.assertNotIn("\x1b", keluar + galat)
         self.assertNotIn("merah", keluar + galat)
+
+
+def md5(teks):
+    return hashlib.md5(teks.encode()).hexdigest()
+
+
+class TestPerintahAuditHash(unittest.TestCase):
+    def buat_wordlist(self, isi):
+        if isinstance(isi, str):
+            isi = isi.encode()
+        berkas = tempfile.NamedTemporaryFile(
+            "wb", suffix=".txt", delete=False)
+        berkas.write(isi)
+        berkas.close()
+        self.addCleanup(os.unlink, berkas.name)
+        return berkas.name
+
+    def test_ketemu_via_wordlist_kode_1_tanpa_plaintext(self):
+        wl = self.buat_wordlist("cinta\nsayang\n")
+        kode, keluar, _ = jalankan(
+            ["audit-hash", md5("Sayang123"), "--wordlist", wl])
+        self.assertEqual(kode, 1)
+        self.assertIn("DITEMUKAN", keluar)
+        self.assertIn("kapital-awal+akhiran-123", keluar)
+        self.assertNotIn("Sayang123", keluar)
+        self.assertIn("hanya audit hash milikmu sendiri", keluar)
+
+    def test_tampilkan_menampilkan_plaintext(self):
+        wl = self.buat_wordlist("sayang\n")
+        kode, keluar, _ = jalankan(
+            ["audit-hash", md5("Sayang123"), "--wordlist", wl,
+             "--tampilkan"])
+        self.assertEqual(kode, 1)
+        self.assertIn("Sayang123", keluar)
+
+    def test_tidak_ketemu_kode_0(self):
+        wl = self.buat_wordlist("sayang\nbandung\n")
+        kode, keluar, _ = jalankan(
+            ["audit-hash", md5("frasa-acak-yang-tidak-ada"),
+             "--wordlist", wl])
+        self.assertEqual(kode, 0)
+        self.assertIn("tidak ditemukan", keluar)
+        self.assertIn("Kata dasar diperiksa: 2", keluar)
+
+    def test_json_valid_tanpa_plaintext(self):
+        wl = self.buat_wordlist("sayang\n")
+        kode, keluar, _ = jalankan(
+            ["audit-hash", md5("Sayang123"), "--wordlist", wl, "--json"])
+        self.assertEqual(kode, 1)
+        data = json.loads(keluar)
+        self.assertTrue(data["ditemukan"])
+        self.assertEqual(data["algoritma"], "MD5")
+        self.assertNotIn("kata_sandi", data)
+        self.assertNotIn("Sayang123", keluar)
+
+    def test_wordlist_tidak_ada_kode_2(self):
+        kode, _, galat = jalankan(
+            ["audit-hash", md5("sayang"), "--wordlist",
+             "/tidak/ada/wordlist-ini.txt"])
+        self.assertEqual(kode, 2)
+        self.assertIn("tidak ditemukan", galat)
+        self.assertNotIn("Traceback", galat)
+
+    def test_bcrypt_kode_2_dengan_penjelasan(self):
+        bcrypt = ("$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJ"
+                  "ZdL17lhWy")
+        kode, _, galat = jalankan(["audit-hash", bcrypt])
+        self.assertEqual(kode, 2)
+        self.assertIn("bcrypt", galat)
+        self.assertIn("pustaka standar", galat)
+
+    def test_kamus_bawaan_tanpa_wordlist(self):
+        kode, keluar, _ = jalankan(["audit-hash", md5("password1")])
+        self.assertEqual(kode, 1)
+        self.assertIn("DITEMUKAN", keluar)
+        self.assertNotIn("password1", keluar)
+
+    def test_frasa_spasi_dan_crlf_dan_baris_kosong(self):
+        wl = self.buat_wordlist(b"\r\nfrasa rahasia saya\r\n\r\n")
+        kode, keluar, _ = jalankan(
+            ["audit-hash", md5("frasa rahasia saya"), "--wordlist", wl,
+             "--tanpa-mangling"])
+        self.assertEqual(kode, 1)
+        self.assertIn("Kata dasar diperiksa: 1", keluar)
+
+    def test_encoding_rusak_kode_2_tanpa_traceback(self):
+        wl = self.buat_wordlist(b"sayang\n\xff\xfe bukan utf8\n")
+        kode, _, galat = jalankan(
+            ["audit-hash", md5("tidak-akan-ketemu"), "--wordlist", wl])
+        self.assertEqual(kode, 2)
+        self.assertIn("UTF-8", galat)
+        self.assertNotIn("Traceback", galat)
+
+    def test_tahun_kustom_dan_format_salah(self):
+        wl = self.buat_wordlist("sayang\n")
+        kode, keluar, _ = jalankan(
+            ["audit-hash", md5("Sayang1998"), "--wordlist", wl,
+             "--tahun", "1998-1998"])
+        self.assertEqual(kode, 1)
+        self.assertIn("akhiran-1998", keluar)
+        kode, _, galat = jalankan(
+            ["audit-hash", md5("Sayang1998"), "--wordlist", wl,
+             "--tahun", "1998"])
+        self.assertEqual(kode, 2)
+        self.assertIn("--tahun", galat)
+
+    def test_hash_dari_stdin_dan_tanpa_mangling(self):
+        wl = self.buat_wordlist("sayang\n")
+        kode, _, _ = jalankan(
+            ["audit-hash", "-", "--wordlist", wl, "--tanpa-mangling"],
+            md5("Sayang123") + "\n")
+        self.assertEqual(kode, 0)
+
+    def test_maks_kandidat_nol_kode_2(self):
+        kode, _, galat = jalankan(
+            ["audit-hash", md5("sayang"), "--maks-kandidat", "0"])
+        self.assertEqual(kode, 2)
+        self.assertIn("--maks-kandidat", galat)
 
 
 class TestUmum(unittest.TestCase):
