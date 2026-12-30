@@ -214,6 +214,52 @@ class TestPerintahAuditHash(unittest.TestCase):
         self.assertIn("--maks-kandidat", galat)
 
 
+class TestBerkasContoh(unittest.TestCase):
+    """Label di contoh/hash-audit-contoh.txt harus tetap benar.
+
+    Berkas contoh adalah janji ke pembaca README: dua hash pertama
+    memang ketemu dari wordlist contoh (aturan manglingnya disebut),
+    hash ketiga memang tidak. Test ini mengunci janji itu supaya
+    perubahan mangling/audit tidak diam-diam membuat contohnya bohong.
+    """
+
+    AKAR = os.path.join(os.path.dirname(__file__), "..")
+    WORDLIST = os.path.join(AKAR, "contoh", "wordlist-contoh.txt")
+
+    def hash_contoh(self):
+        jalur = os.path.join(self.AKAR, "contoh", "hash-audit-contoh.txt")
+        with open(jalur, encoding="utf-8") as berkas:
+            return [baris.strip() for baris in berkas
+                    if baris.strip() and not baris.startswith("#")]
+
+    def test_tiga_hash_contoh_sesuai_label(self):
+        hash_md5, hash_pbkdf2, hash_frasa = self.hash_contoh()
+
+        kode, keluar, _ = jalankan(
+            ["audit-hash", hash_md5, "--wordlist", self.WORDLIST])
+        self.assertEqual(kode, 1)
+        self.assertIn("kapital-awal+akhiran-123", keluar)
+
+        kode, keluar, _ = jalankan(
+            ["audit-hash", hash_pbkdf2, "--wordlist", self.WORDLIST])
+        self.assertEqual(kode, 1)
+        self.assertIn("Aturan mangling: leet", keluar)
+
+        kode, keluar, _ = jalankan(
+            ["audit-hash", hash_frasa, "--wordlist", self.WORDLIST])
+        self.assertEqual(kode, 0)
+        self.assertIn("tidak ditemukan", keluar)
+
+    def test_wordlist_contoh_24_kata_tanpa_komentar(self):
+        # Wordlist dibaca apa adanya per baris, jadi berkas contoh
+        # tidak boleh berisi baris komentar/kosong yang ikut dicoba.
+        with open(self.WORDLIST, encoding="utf-8") as berkas:
+            kata = [baris.rstrip("\n") for baris in berkas]
+        self.assertEqual(len(kata), 24)
+        self.assertTrue(all(kata))
+        self.assertFalse(any(k.startswith("#") for k in kata))
+
+
 class TestUmum(unittest.TestCase):
     def test_tanpa_perintah_kode_2(self):
         kode, keluar, _ = jalankan([])
