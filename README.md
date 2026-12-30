@@ -11,6 +11,11 @@ memberi penilaian yang sama jujurnya — pola kamus, urutan, pengulangan,
 pola papan ketik, tanggal, dan info pribadi ikut diperhitungkan, bukan
 sekadar panjang dan campuran huruf — tanpa kata sandimu meninggalkan mesin.
 
+Selain menilai, UjiSandi bisa mengaudit hash milikmu sendiri melawan
+wordlist + aturan mangling (variasi kapitalisasi, akhiran angka/tahun,
+leet, balik) seperti yang dilakukan penyerang — supaya kamu tahu kata
+sandi mana yang mudah ditebak sebelum orang lain yang membuktikannya.
+
 Hanya memakai pustaka standar Python 3.9+. Tidak ada dependensi, tidak
 ada jaringan.
 
@@ -131,6 +136,128 @@ Tambahkan `--json` untuk keluaran JSON, atau beri `-` sebagai argumen untuk
 membaca hash dari stdin. Berkas `contoh/hash-contoh.txt` berisi hash contoh
 publik untuk dicoba.
 
+### Mengaudit hash milik sendiri: `audit-hash`
+
+Mengetahui formatnya saja belum menjawab pertanyaan terpenting: apakah
+kata sandi di balik hash itu mudah ditebak? `audit-hash` mencobakan
+setiap kata di wordlist beserta variasi manglingnya — bentuk asli,
+huruf kecil/besar, kapital-awal, balik, leet (`p@ssw0rd`), kata ganda,
+dan akhiran angka/tanda/tahun yang lazim ditempelkan orang — melawan
+satu hash, persis urutan tebakan penyerang pada umumnya.
+
+**Etika dulu:** hanya audit hash milikmu sendiri, atau yang kamu punya
+izin tertulis untuk mengujinya. Peringatan itu dicetak di setiap
+keluaran, dan memang disengaja.
+
+Contoh berikut memakai berkas latihan di `contoh/`: wordlist 24 kata
+dummy Indonesia (`contoh/wordlist-contoh.txt`) dan hash dummy yang
+sengaja lemah (`contoh/hash-audit-contoh.txt`). Hash pertama ketemu
+hanya dalam 25 tebakan:
+
+```console
+$ python3 -m ujisandi audit-hash d7e5b94bf3887cd7b420662388c14870 --wordlist contoh/wordlist-contoh.txt
+Algoritma: MD5
+Hasil: DITEMUKAN — kata sandi ini lemah, ganti segera.
+Aturan mangling: kapital-awal+akhiran-123
+Kata dasar diperiksa: 1
+Kandidat dicoba: 25
+Durasi: 0.000 detik
+
+Catatan:
+  - 32 hex diasumsikan MD5; bentuk yang sama juga dipakai NTLM dan MD4, yang tidak diaudit di sini.
+  - Hash cepat tanpa salt: satu wordlist besar selesai dalam sekejap di GPU penyerang, jadi 'tidak ketemu di sini' bukan berarti aman.
+
+Peringatan: hanya audit hash milikmu sendiri (atau yang kamu punya izin tertulis untuk mengujinya).
+```
+
+Perhatikan: kata sandi yang ketemu **tidak ditampilkan**. Laporan audit
+cukup menyebut aturan mangling yang berhasil — itu sudah membuktikan
+kata sandinya lemah tanpa menyebarkan plaintext-nya ke layar, log, atau
+tangkapan layar. Kalau kamu memang perlu melihatnya (mis. untuk
+memastikan akun mana yang harus diganti), minta secara eksplisit dengan
+`--tampilkan`; tanpa opsi itu plaintext tidak masuk keluaran teks
+maupun JSON.
+
+Hash ketiga di berkas contoh adalah MD5 dari frasa beberapa kata yang
+tidak berhubungan. Seluruh wordlist contoh beserta 1.279 variasinya
+tidak menemukannya:
+
+```console
+$ python3 -m ujisandi audit-hash 5e1bfd1ba2670c09730fd6512118b3f6 --wordlist contoh/wordlist-contoh.txt
+Algoritma: MD5
+Hasil: tidak ditemukan di wordlist dan variasinya.
+Kata dasar diperiksa: 24
+Kandidat dicoba: 1279
+Durasi: 0.003 detik
+
+Catatan:
+  - 32 hex diasumsikan MD5; bentuk yang sama juga dipakai NTLM dan MD4, yang tidak diaudit di sini.
+  - Hash cepat tanpa salt: satu wordlist besar selesai dalam sekejap di GPU penyerang, jadi 'tidak ketemu di sini' bukan berarti aman.
+
+Peringatan: hanya audit hash milikmu sendiri (atau yang kamu punya izin tertulis untuk mengujinya).
+```
+
+"Tidak ditemukan" hanya berarti tidak ada di wordlist ini. Daftar kata
+bocor yang dipakai penyerang berisi jutaan kata, dan GPU mereka
+mencoba miliaran hash cepat per detik — jadi hasil bersih di sini
+bukan jaminan aman, apalagi untuk hash cepat tanpa salt seperti MD5.
+
+Opsi `audit-hash`:
+
+```bash
+python3 -m ujisandi audit-hash <hash>
+# tanpa --wordlist: memakai kamus bawaan 305 kata umum
+
+python3 -m ujisandi audit-hash <hash> --wordlist daftar-kataku.txt
+# wordlist UTF-8 milikmu sendiri, satu kata/frasa per baris;
+# dibaca streaming, jadi berkas besar tidak memenuhi memori
+
+python3 -m ujisandi audit-hash <hash> --tanpa-mangling
+# hanya kata apa adanya, tanpa variasi
+
+python3 -m ujisandi audit-hash <hash> --tahun 1990-2010
+# rentang tahun akhiran mangling (bawaan: 7 tahun terakhir)
+
+python3 -m ujisandi audit-hash <hash> --algoritma sha3-256
+# untuk hash hex polos yang algoritmanya kamu ketahui pasti;
+# tanpa opsi ini algoritma ditebak dari panjang hex-nya
+
+python3 -m ujisandi audit-hash <hash> --maks-kandidat 100000
+# batas kandidat yang dicoba (bawaan 5.000.000); bila batas tercapai
+# sebelum wordlist habis, keluaran mengatakannya terus terang
+
+python3 -m ujisandi audit-hash - --json < hash.txt
+# hash dari stdin, keluaran JSON untuk skrip
+```
+
+Format yang bisa diaudit hanya dengan pustaka standar Python:
+
+- hex tanpa salt: MD5, SHA-1, SHA-224/256/384/512 (ditebak dari
+  panjangnya), plus SHA3 dan BLAKE2 bila disebut lewat `--algoritma`;
+- MySQL41 (`*` + 40 hex);
+- PBKDF2 format Django (`pbkdf2_sha256$iterasi$salt$hash`) dan passlib;
+- scrypt format Werkzeug (`scrypt:N:r:p$salt$hash`) dan PHC
+  (`$scrypt$ln=...,r=...,p=...$salt$hash`).
+
+Yang **tidak** bisa diaudit di sini, dan ditolak dengan penjelasan
+jujur alih-alih diam-diam dianggap tidak ketemu: **bcrypt dan argon2**
+— keduanya tidak ada di pustaka standar Python — serta hash crypt Unix
+(`$1$`, `$5$`, `$6$`, `$7$`). Untuk hash itu, pakai `kenali-hash` untuk
+memeriksa parameternya, atau alat khusus seperti John/Hashcat untuk
+audit wordlist. Parameter yang tidak masuk akal (iterasi PBKDF2 atau
+parameter scrypt raksasa, target terpotong) juga ditolak: hash target
+adalah masukan tak tepercaya dan tidak boleh membuat audit menggantung
+atau menghabiskan RAM mesinmu sendiri — parameter sebesar itu justru
+tanda hashnya kuat.
+
+Kode keluar `audit-hash`: `1` bila kata sandi **ditemukan** (ganti
+segera), `0` bila tidak ditemukan di wordlist ini, `2` bila masukan
+tidak valid (format tidak didukung, wordlist tidak ada/bukan UTF-8,
+dan sebagainya). Perhatikan bedanya dengan `nilai`, yang memakai `0`
+untuk "kuat": keduanya dirancang agar skrip berhenti pada kabar buruk
+— `nilai` lanjut hanya kalau `0`, `audit-hash` wajib bertindak kalau
+`1`.
+
 ## Cara skor dihitung
 
 UjiSandi memperkirakan berapa **tebakan** yang dibutuhkan penyerang yang
@@ -182,9 +309,10 @@ sebulan melawan hash cepat tanpa salt.
 - Kata sandi dibaca lewat prompt tersembunyi (`getpass`) secara bawaan,
   bukan argumen baris perintah yang tercatat di riwayat shell.
 - Keluaran (teks maupun JSON) tidak pernah memuat kata sandi yang dinilai.
-- Alat audit hash (Day-2 dst.) ditujukan untuk hash milikmu sendiri —
-  misalnya memeriksa apakah kata sandi lama timmu mudah ditebak sebelum
-  penyerang melakukannya.
+- Audit hash ditujukan untuk hash milikmu sendiri — misalnya memeriksa
+  apakah kata sandi lama timmu mudah ditebak sebelum penyerang
+  melakukannya. Kata sandi yang ditemukan audit tidak ditampilkan
+  tanpa `--tampilkan` eksplisit, dan tidak pernah ditulis ke berkas.
 
 ## Batasan jujur
 
@@ -197,6 +325,13 @@ sebulan melawan hash cepat tanpa salt.
 - UjiSandi menilai satu kata sandi pada satu waktu; ia tidak memeriksa
   apakah kata sandi itu sudah bocor di layanan lain (itu butuh jaringan,
   dan memang sengaja tidak dilakukan).
+- Audit hash hanya sekuat wordlist dan aturan manglingnya. Kamus bawaan
+  hanya 305 kata; untuk audit yang serius pakai wordlist besar milikmu
+  sendiri. Hasil "tidak ditemukan" bukan jaminan aman — daftar bocor
+  jutaan kata dan GPU penyerang jauh lebih kuat daripada alat ini.
+- bcrypt dan argon2 tidak bisa diaudit di sini karena tidak ada di
+  pustaka standar Python; penolakannya dijelaskan terus terang, bukan
+  disamarkan sebagai "tidak ditemukan".
 - Ini bukan pengganti pengelola kata sandi. Kata sandi terkuat adalah yang
   acak, unik per akun, dan tidak perlu kamu hafal — pakai password manager
   dan verifikasi dua langkah.
@@ -206,7 +341,7 @@ sebulan melawan hash cepat tanpa salt.
 - [x] Day-1: mesin penilaian kekuatan (entropi efektif + deteksi pola),
       kamus kata umum Indonesia/Inggris, CLI `nilai` dengan prompt tersembunyi,
       pengenalan format hash (`kenali-hash`)
-- [ ] Day-2: audit hash milik sendiri melawan wordlist + aturan mangling
+- [x] Day-2: audit hash milik sendiri melawan wordlist + aturan mangling
       (kapitalisasi, akhiran angka/tahun, leet, balik) seperti John/Hashcat
 - [ ] Day-3: audit batch daftar hash + profil kebijakan (mis. NIST SP 800-63B),
       ekspor laporan JSON/CSV tanpa plaintext
