@@ -181,7 +181,7 @@ def _perintah_audit_hash(args):
         try:
             # newline="" agar \r\n tidak diterjemahkan diam-diam;
             # pembersihan ujung baris dilakukan _kata_dari_wordlist.
-            berkas = open(args.wordlist, "r", encoding="utf-8",
+            berkas = open(args.wordlist, "r", encoding="utf-8-sig",
                           newline="")
         except FileNotFoundError:
             print("Galat: berkas wordlist tidak ditemukan; periksa "
