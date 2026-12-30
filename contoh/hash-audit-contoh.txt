@@ -1,0 +1,29 @@
+# Hash dummy untuk latihan `audit-hash` dengan contoh/wordlist-contoh.txt.
+#
+# PERINGATAN: ketiga hash di bawah ini sengaja dibuat dari kata sandi
+# dummy yang lemah supaya bisa ditemukan oleh audit. Ini bahan latihan
+# untuk mengaudit hash milikmu sendiri — jangan pernah memakai kata
+# sandi seperti ini, dan jangan menaruh hash asli milikmu di berkas
+# contoh mana pun.
+#
+# Cara mencoba (satu hash per perintah, dari akar repo):
+#   python3 -m ujisandi audit-hash <hash> --wordlist contoh/wordlist-contoh.txt
+
+# 1) MD5 — AKAN DITEMUKAN. Kata sandinya variasi mangling salah satu
+#    kata di wordlist contoh (kapital-awal + akhiran angka yang lazim).
+#    Tanpa --tampilkan, keluaran hanya menyebut aturan manglingnya.
+d7e5b94bf3887cd7b420662388c14870
+
+# 2) PBKDF2 format Django — AKAN DITEMUKAN juga, lewat variasi leet
+#    salah satu kata di wordlist contoh. Iterasinya sengaja hanya
+#    1.000 supaya latihan ini cepat; hash PBKDF2 sungguhan harus
+#    memakai ratusan ribu iterasi (rekomendasi modern ~600.000 untuk
+#    SHA-256) dan salt acak yang panjang.
+pbkdf2_sha256$1000$saltcontoh12$3EQrE6GVR+zrIi9jhIgoUNpYpNqpjeVYCdN/En7PyNg=
+
+# 3) MD5 — TIDAK akan ditemukan dari wordlist contoh ini. Kata
+#    sandinya frasa beberapa kata yang tidak berhubungan (frasa yang
+#    sama dengan contoh kuat di README), bukan satu kata umum beserta
+#    variasinya. Ingat: "tidak ditemukan" hanya berarti tidak ada di
+#    wordlist ini — bukan jaminan aman melawan daftar yang lebih besar.
+5e1bfd1ba2670c09730fd6512118b3f6
