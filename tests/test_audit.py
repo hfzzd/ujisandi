@@ -100,6 +100,60 @@ class TestAuditFormatBerlabel(unittest.TestCase):
             buat_pemeriksa(target)
 
 
+class TestPengerasanAudit(unittest.TestCase):
+    """Regresi audit pagi 30 Des: parameter/target jahat harus ditolak
+    sebelum satu kandidat pun dicoba."""
+
+    def test_pbkdf2_iterasi_raksasa_ditolak(self):
+        dk = base64.b64encode(b"x" * 32).decode()
+        target = f"pbkdf2_sha256$999999999$garam${dk}"
+        with self.assertRaises(FormatTidakDidukung):
+            buat_pemeriksa(target)
+
+    def test_pbkdf2_iterasi_di_atas_batas_ditolak(self):
+        dk = base64.b64encode(b"x" * 32).decode()
+        target = f"pbkdf2_sha256$10000001$garam${dk}"
+        with self.assertRaises(FormatTidakDidukung):
+            buat_pemeriksa(target)
+
+    def test_scrypt_p_raksasa_ditolak(self):
+        target = "scrypt:1024:8:1000000$garam$" + "ab" * 32
+        with self.assertRaises(FormatTidakDidukung):
+            buat_pemeriksa(target)
+
+    def test_scrypt_kerja_total_berat_ditolak(self):
+        # p masih di bawah batas p, tetapi 128*r*N*p melewati batas
+        # kerja total (memori 128 MiB x p=200).
+        target = "scrypt:131072:8:200$garam$" + "ab" * 32
+        with self.assertRaises(FormatTidakDidukung):
+            buat_pemeriksa(target)
+
+    def test_pbkdf2_target_satu_byte_ditolak(self):
+        # Dulu target 1 byte melaporkan kata salah sebagai ditemukan.
+        dk = hashlib.pbkdf2_hmac("sha256", b"rahasia", b"garam", 1000,
+                                 dklen=1)
+        target = "pbkdf2_sha256$1000$garam$" + base64.b64encode(dk).decode()
+        with self.assertRaises(ValueError):
+            audit_hash(target, ["kata103"])
+
+    def test_scrypt_target_dua_byte_ditolak(self):
+        target = "scrypt:1024:8:1$garam$abcd"
+        with self.assertRaises(ValueError):
+            buat_pemeriksa(target)
+
+    def test_scrypt_phc_target_pendek_ditolak(self):
+        b64 = lambda b: base64.b64encode(b).decode().rstrip("=")
+        target = f"$scrypt$ln=10,r=8,p=1${b64(b'garam')}${b64(b'abcd')}"
+        with self.assertRaises(ValueError):
+            buat_pemeriksa(target)
+
+    def test_algoritma_untuk_format_berlabel_ditolak(self):
+        dk = hashlib.pbkdf2_hmac("sha256", b"bandung", b"garam", 1000)
+        target = "pbkdf2_sha256$1000$garam$" + base64.b64encode(dk).decode()
+        with self.assertRaises(ValueError):
+            buat_pemeriksa(target, algoritma="md5")
+
+
 class TestFormatTidakDidukung(unittest.TestCase):
     def test_bcrypt_dan_argon2_dijelaskan(self):
         for target in (

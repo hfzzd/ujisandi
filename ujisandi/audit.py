@@ -36,6 +36,23 @@ from .mangling import AKHIRAN_BAWAAN, variasi
 
 MAKS_KANDIDAT_BAWAAN = 5_000_000
 
+# Batas pengerasan: hash target adalah masukan tak tepercaya (bisa saja
+# ditempel dari sumber asing), jadi parameter mahalnya tidak boleh
+# membuat audit ini menggantung atau menghabiskan RAM mesin sendiri.
+# Iterasi PBKDF2 10 juta sudah jauh di atas rekomendasi modern
+# (~600 ribu untuk SHA-256); di atas itu satu kandidat saja memakan
+# waktu sangat lama.
+MAKS_ITERASI_PBKDF2 = 10_000_000
+# scrypt: memori per tebakan ~128*r*N byte dan kerja totalnya sebanding
+# 128*r*N*p. Batasi keduanya, plus p itu sendiri (nilai lazim 1-8).
+MAKS_MEMORI_SCRYPT = 1 << 30          # 1 GiB per tebakan
+MAKS_KERJA_SCRYPT = 16 << 30          # 128*r*N*p maksimum
+MAKS_P_SCRYPT = 1024
+# Target PBKDF2/scrypt di bawah 16 byte (128 bit) hampir pasti hash
+# terpotong/rusak; mencocokkannya menghasilkan "temuan" palsu karena
+# ruang digestnya terlalu kecil untuk membuktikan apa pun.
+MIN_PANJANG_TARGET = 16
+
 # Panjang hex -> algoritma bawaan (yang paling lazim untuk kata sandi).
 _HEX_BAWAAN = {
     32: "md5", 40: "sha1", 56: "sha224", 64: "sha256",
@@ -70,7 +87,7 @@ class Pemeriksa:
 
 def _pemeriksa_hex(teks, algoritma):
     if algoritma is not None:
-        nama = algoritma.lower()
+        nama = algoritma.lower().replace("_", "-")
         if nama not in _HEX_PILIHAN:
             pilihan = ", ".join(sorted(_HEX_PILIHAN))
             raise ValueError(
@@ -156,13 +173,31 @@ def _pemeriksa_pbkdf2(teks):
             raise ValueError("salt PBKDF2 format passlib tidak valid")
         dekode = _b64_passlib
         format_nama = "passlib"
+    # Cek panjang digit dulu: int() atas ribuan digit pun mahal, dan
+    # nilai sebesar itu pasti melewati batas di bawah.
+    if len(iterasi) > 8:
+        raise FormatTidakDidukung(
+            "iterasi PBKDF2 jauh di atas batas audit di sini "
+            f"({MAKS_ITERASI_PBKDF2:,}); satu kandidat saja akan "
+            "menggantung audit — itu sendiri tanda parameternya kuat")
     iterasi = int(iterasi)
     if iterasi <= 0:
         raise ValueError("jumlah iterasi PBKDF2 harus lebih dari nol")
+    if iterasi > MAKS_ITERASI_PBKDF2:
+        raise FormatTidakDidukung(
+            f"iterasi PBKDF2 {iterasi:,} di atas batas audit di sini "
+            f"({MAKS_ITERASI_PBKDF2:,}); satu kandidat saja akan "
+            "menggantung audit — itu sendiri tanda parameternya kuat")
     try:
         target = dekode(hash_b64)
     except ValueError:
         raise ValueError("bagian hash PBKDF2 bukan base64 yang valid")
+    if len(target) < MIN_PANJANG_TARGET:
+        raise ValueError(
+            f"target PBKDF2 hanya {len(target)} byte; hash utuh "
+            f"minimal {MIN_PANJANG_TARGET} byte, jadi ini hash "
+            "terpotong/tidak valid dan tidak diaudit (target sekecil "
+            "itu menghasilkan temuan palsu)")
     catatan = []
     if iterasi < 100_000:
         catatan.append(
@@ -180,8 +215,17 @@ def _pemeriksa_scrypt(teks):
     cocok = re.fullmatch(r"scrypt:(\d+):(\d+):(\d+)\$([^$]+)\$([0-9a-fA-F]+)",
                          teks)
     if cocok:
+        # Digit berlebihan pasti melewati batas di bawah; tolak sebelum
+        # int() raksasa / perkalian parameter yang tidak masuk akal.
+        if any(len(g) > 10 for g in cocok.groups()[:3]):
+            raise FormatTidakDidukung(
+                "parameter scrypt terlalu besar untuk diaudit di sini "
+                "— itu sendiri tanda parameternya kuat")
         n, r, p = (int(g) for g in cocok.groups()[:3])
         salt_bytes = cocok.group(4).encode("utf-8")
+        if len(cocok.group(5)) % 2:
+            raise ValueError(
+                "target scrypt hex ganjil; hash hex utuh selalu genap")
         target = bytes.fromhex(cocok.group(5))
         format_nama = "Werkzeug"
     else:
@@ -193,7 +237,17 @@ def _pemeriksa_scrypt(teks):
                 "mirip scrypt, tetapi bentuknya tidak lengkap; format "
                 "yang diaudit: scrypt:N:r:p$salt$hash-hex (Werkzeug) "
                 "atau $scrypt$ln=...,r=...,p=...$salt$hash (PHC)")
+        if any(len(g) > 10 for g in cocok.groups()[:3]):
+            raise FormatTidakDidukung(
+                "parameter scrypt terlalu besar untuk diaudit di sini "
+                "— itu sendiri tanda parameternya kuat")
         ln, r, p = (int(g) for g in cocok.groups()[:3])
+        # Batasi ln SEBELUM 2**ln: ln raksasa membuat bilangan raksasa.
+        # ln=23 dengan r=8 saja sudah ~1 GiB memori per tebakan.
+        if ln > 30:
+            raise FormatTidakDidukung(
+                "parameter scrypt terlalu besar untuk diaudit di sini "
+                f"(N=2^{ln}) — itu sendiri tanda parameternya kuat")
         n = 2 ** ln
         try:
             salt_bytes = _b64_tanpa_padding(cocok.group(4))
@@ -203,14 +257,28 @@ def _pemeriksa_scrypt(teks):
         format_nama = "PHC"
     if n <= 1 or n & (n - 1) or r <= 0 or p <= 0:
         raise ValueError("parameter scrypt tidak valid (N harus pangkat 2)")
+    if len(target) < MIN_PANJANG_TARGET:
+        raise ValueError(
+            f"target scrypt hanya {len(target)} byte; hash utuh "
+            f"minimal {MIN_PANJANG_TARGET} byte, jadi ini hash "
+            "terpotong/tidak valid dan tidak diaudit (target sekecil "
+            "itu menghasilkan temuan palsu)")
     # Perkiraan memori scrypt ~128*r*N byte; tolak parameter yang akan
-    # membuat audit ini menghabiskan RAM mesin sendiri.
+    # membuat audit ini menghabiskan RAM mesin sendiri. Kerja totalnya
+    # sebanding 128*r*N*p, jadi p besar juga harus dibatasi walau
+    # memorinya kecil.
     perkiraan_memori = 128 * r * n
-    if perkiraan_memori > 1 << 30:
+    if perkiraan_memori > MAKS_MEMORI_SCRYPT:
         raise FormatTidakDidukung(
             "parameter scrypt terlalu besar untuk diaudit di sini "
             f"(perkiraan memori {perkiraan_memori // (1 << 20)} MiB per "
             "tebakan) — itu sendiri tanda parameternya kuat")
+    if p > MAKS_P_SCRYPT or perkiraan_memori * p > MAKS_KERJA_SCRYPT:
+        raise FormatTidakDidukung(
+            "parameter scrypt terlalu berat untuk diaudit di sini "
+            f"(p={p:,}; kerja total sebanding 128*r*N*p) — satu "
+            "kandidat saja akan menggantung audit, itu sendiri tanda "
+            "parameternya kuat")
     maks_memori = perkiraan_memori + 128 * r * p + (1 << 20)
     return Pemeriksa(
         nama=f"scrypt ({format_nama}, N={n}, r={r}, p={p})",
@@ -241,14 +309,20 @@ def buat_pemeriksa(hash_teks, algoritma=None):
         raise FormatTidakDidukung(
             "hash crypt Unix ($1$/$5$/$6$/$7$) tidak diaudit di sini; "
             "gunakan kenali-hash untuk mengenalinya")
+    if _HEX.fullmatch(teks):
+        return _pemeriksa_hex(teks, algoritma)
+    if algoritma is not None:
+        # Format berlabel sudah menyebut algoritmanya sendiri; pilihan
+        # eksplisit yang bertentangan tidak boleh diam-diam diabaikan.
+        raise ValueError(
+            "--algoritma hanya untuk hash hex polos; format berlabel "
+            "(MySQL41/PBKDF2/scrypt) sudah menentukan algoritmanya")
     if teks.startswith("*"):
         return _pemeriksa_mysql41(teks)
     if teks.startswith(("pbkdf2", "$pbkdf2")):
         return _pemeriksa_pbkdf2(teks)
     if teks.startswith(("scrypt:", "$scrypt$")):
         return _pemeriksa_scrypt(teks)
-    if _HEX.fullmatch(teks):
-        return _pemeriksa_hex(teks, algoritma)
     raise ValueError(
         "format hash tidak dikenali untuk audit; yang didukung: hex "
         "MD5/SHA, MySQL41, PBKDF2 (Django/passlib), scrypt "
