@@ -7,10 +7,16 @@ tak tepercaya. Dua bahaya yang dijaga di sini:
   (termasuk setelah whitespace/tab) bisa dieksekusi sebagai rumus saat
   CSV dibuka di Excel/Sheets. Sel seperti itu diberi awalan apostrof
   sehingga dibaca sebagai teks biasa.
-- Karakter kontrol (termasuk ESC untuk ANSI), karakter bidi
-  (U+202A-202E, U+2066-2069) dan BOM (U+FEFF) dibuang dari semua sel
-  dan dari label/pesan JSON, supaya laporan tidak bisa menyembunyikan
-  atau membalik tampilan teksnya.
+- Karakter kontrol (termasuk ESC untuk ANSI), karakter format
+  tak terlihat (kategori Unicode Cf: zero-width space U+200B, tanda
+  arah U+200E/U+200F/U+061C, soft hyphen U+00AD, bidi
+  U+202A-202E/U+2066-2069, BOM U+FEFF) dibuang dari semua sel dan
+  dari label/pesan JSON, supaya laporan tidak bisa menyembunyikan
+  atau membalik tampilan teksnya. Pengecualian eksplisit: ZWNJ
+  (U+200C) dan ZWJ (U+200D) dipertahankan karena keduanya pembentuk
+  huruf yang sah dalam skrip Arab/Persia dan Indic (mis. nama orang);
+  keduanya tidak membalik arah teks dan tidak menyembunyikan awal
+  rumus dari pemeriksaan formula-injection di bawah.
 
 Ekspor TIDAK PERNAH memuat plaintext kata sandi yang ditemukan, walau
 keluaran terminal memakai --tampilkan; yang dicatat hanya aturan
@@ -33,13 +39,19 @@ _BIDI = frozenset(
 _AWAL_RUMUS = frozenset("=+-@|%")
 
 
+# ZWNJ/ZWJ dipertahankan (lihat docstring modul); Cf lain dibuang.
+_CF_DIIZINKAN = frozenset(["\u200c", "\u200d"])
+
+
 def bersihkan_teks(teks):
-    """Buang karakter kontrol dan bidi dari teks tak tepercaya."""
+    """Buang karakter kontrol, format tak terlihat, dan bidi."""
     if teks is None:
         return ""
     return "".join(
         ch for ch in str(teks)
-        if ch not in _BIDI and unicodedata.category(ch) != "Cc")
+        if ch in _CF_DIIZINKAN
+        or (ch not in _BIDI
+            and unicodedata.category(ch) not in ("Cc", "Cf")))
 
 
 def _sel_csv(nilai):
