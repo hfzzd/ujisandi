@@ -15,6 +15,10 @@ Selain menilai, UjiSandi bisa mengaudit hash milikmu sendiri melawan
 wordlist + aturan mangling (variasi kapitalisasi, akhiran angka/tahun,
 leet, balik) seperti yang dilakukan penyerang — supaya kamu tahu kata
 sandi mana yang mudah ditebak sebelum orang lain yang membuktikannya.
+Sejak Day-3 audit itu bisa sekaligus untuk satu berkas daftar hash
+(`audit-batch`) dengan laporan JSON/CSV yang aman dibagikan, dan
+penilaian bisa ditambah profil kebijakan terinspirasi NIST SP 800-63B-4
+(`nilai --profil nist-800-63b`).
 
 Hanya memakai pustaka standar Python 3.9+. Tidak ada dependensi, tidak
 ada jaringan.
@@ -258,6 +262,180 @@ untuk "kuat": keduanya dirancang agar skrip berhenti pada kabar buruk
 — `nilai` lanjut hanya kalau `0`, `audit-hash` wajib bertindak kalau
 `1`.
 
+### Mengaudit banyak hash sekaligus: `audit-batch`
+
+Punya satu berkas daftar hash milikmu sendiri (mis. ekspor basis data
+lama yang mau kamu periksa sebelum migrasi)? `audit-batch` mengaudit
+semuanya melawan satu wordlist dalam sekali jalan: kandidat dibangkitkan
+sekali lalu dicocokkan ke semua hash yang belum ketemu, jadi wordlist
+tidak dibaca ulang per hash.
+
+Format berkasnya satu hash per baris, boleh berlabel lewat tab:
+
+```text
+# komentar diawali # tanpa tab; baris kosong dilewati
+akun-dummy-lemah	d7e5b94bf3887cd7b420662388c14870
+akun-dummy-bcrypt	$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy
+akun-dummy-kuat	5e1bfd1ba2670c09730fd6512118b3f6
+akun-dummy-duplikat	d7e5b94bf3887cd7b420662388c14870
+```
+
+Baris ber-tab selalu dibaca sebagai `label<TAB>hash` — label yang
+diawali `#` pun tidak hilang dianggap komentar. Berkas daftar hash dan
+wordlist sama-sama dibuka sebagai UTF-8 dengan BOM aman (`utf-8-sig`),
+jadi berkas yang disimpan editor Windows dengan BOM di awal tetap
+terbaca benar, termasuk kata pertama wordlist-nya. Berkas contoh dummy
+di atas ada di `contoh/batch-contoh.txt` (semua hash-nya dummy berlabel
+jelas); menjalankannya melawan wordlist contoh menghasilkan persis ini:
+
+```console
+$ python3 -m ujisandi audit-batch contoh/batch-contoh.txt --wordlist contoh/wordlist-contoh.txt
+Ringkasan audit batch:
+  Jumlah hash: 4
+  Ditemukan: 2
+  Galat: 1
+  Kata dasar unik diperiksa: 24
+  Pemeriksaan kandidat x hash: 1304 dari batas total 5000000
+  Durasi: 0.004 detik
+
+Hasil per baris:
+  Baris 23 [akun-dummy-lemah] ditemukan (MD5)
+    Aturan mangling: kapital-awal+akhiran-123
+    Catatan: 32 hex diasumsikan MD5; bentuk yang sama juga dipakai NTLM dan MD4, yang tidak diaudit di sini.
+    Catatan: Hash cepat tanpa salt: satu wordlist besar selesai dalam sekejap di GPU penyerang, jadi 'tidak ketemu di sini' bukan berarti aman.
+  Baris 24 [akun-dummy-bcrypt] galat
+    Pesan: hash bcrypt tidak bisa diaudit dengan pustaka standar Python saja (tidak ada bcrypt di stdlib) — gunakan kenali-hash untuk memeriksa parameternya, atau alat khusus seperti John/Hashcat untuk audit wordlist
+  Baris 25 [akun-dummy-kuat] tidak-ditemukan (MD5)
+    Catatan: 32 hex diasumsikan MD5; bentuk yang sama juga dipakai NTLM dan MD4, yang tidak diaudit di sini.
+    Catatan: Hash cepat tanpa salt: satu wordlist besar selesai dalam sekejap di GPU penyerang, jadi 'tidak ketemu di sini' bukan berarti aman.
+  Baris 26 [akun-dummy-duplikat] ditemukan (MD5) [duplikat]
+    Aturan mangling: kapital-awal+akhiran-123
+    Catatan: 32 hex diasumsikan MD5; bentuk yang sama juga dipakai NTLM dan MD4, yang tidak diaudit di sini.
+    Catatan: Hash cepat tanpa salt: satu wordlist besar selesai dalam sekejap di GPU penyerang, jadi 'tidak ketemu di sini' bukan berarti aman.
+
+Peringatan: hanya audit hash milikmu sendiri (atau yang kamu punya izin tertulis untuk mengujinya).
+```
+
+(Durasi bisa berbeda tipis antar mesin; sisanya persis.)
+
+Hal-hal yang disengaja dari desainnya:
+
+- **Galat per-baris, bukan batal semua.** Baris rusak atau format yang
+  tidak bisa diaudit (bcrypt/argon2 di tengah daftar, seperti baris 24)
+  menjadi baris berstatus `galat` dengan pesan jujur; baris lain tetap
+  diaudit dan dilaporkan.
+- **Dedup kata dan hash.** Kata dasar duplikat di wordlist hanya dicoba
+  sekali (urutan pertama dipertahankan), dan hash yang sama hanya
+  diaudit sekali — baris duplikatnya ditandai `[duplikat]` dan memakai
+  hasil yang sama. Untuk hash hex murni dan MySQL41, beda kapital
+  dianggap hash yang sama; format berlabel PBKDF2/scrypt tidak, karena
+  base64 di dalamnya peka kapital. Tukar-menukarnya: kata dasar unik
+  disimpan di memori, jadi wordlist raksasa memakan RAM sebanding
+  jumlah kata uniknya — untuk wordlist sebesar itu, saring dulu
+  duplikatnya di luar atau terima pemakaian memorinya.
+- **`--maks-kandidat` adalah batas TOTAL seluruh batch** (bawaan
+  5.000.000 pemeriksaan kandidat × hash), bukan per hash. Batch berisi
+  N hash lambat (PBKDF2/scrypt) tidak diam-diam menjadi N kali batas;
+  baris yang belum selesai saat batas tercapai ditandai terus terang
+  sebagai kena batas, bukan dilaporkan bersih.
+- **Wordlist kosong adalah galat** (kode keluar `2`), bukan hasil
+  "tidak ditemukan" dengan nol pemeriksaan yang menyesatkan.
+
+Kode keluar `audit-batch`: `1` bila ada hash yang **ditemukan** (ganti
+segera); `0` bila tidak ada yang ditemukan dan minimal satu baris
+berhasil diaudit — baris galat sebagian tetap dilaporkan di keluaran,
+jadi periksa juga jumlah galatnya; `2` bila berkas tidak terbaca,
+kosong, wordlist kosong, atau **semua** baris galat (tidak ada yang
+benar-benar teraudit, jadi "bersih" akan bohong).
+
+Opsi lain sama seperti `audit-hash`: `--tanpa-mangling`, `--tahun
+AWAL-AKHIR`, dan `--tampilkan` (hanya keluaran terminal — lihat ekspor
+di bawah). Tanpa `--wordlist`, kamus bawaan 305 kata yang dipakai.
+Tambahkan `--json` untuk keluaran JSON ke terminal.
+
+### Ekspor laporan JSON/CSV tanpa plaintext
+
+```bash
+python3 -m ujisandi audit-batch daftar-hash.txt --wordlist daftar-kataku.txt \
+    --ekspor-json laporan.json --ekspor-csv laporan.csv
+```
+
+Laporan ekspor dirancang aman dibagikan ke tim: isinya nomor baris,
+label, status, algoritma, aturan mangling yang berhasil, jumlah
+kandidat, dan pesan/catatan — **tidak pernah plaintext** kata sandi yang
+ditemukan. Itu berlaku bahkan bila `--tampilkan` dipakai untuk keluaran
+terminal; tidak ada opsi ekspor-plaintext sama sekali, jadi laporan
+tidak bisa bocor hanya karena satu bendera lupa dimatikan. Aturan
+manglingnya saja sudah cukup bukti untuk memaksa ganti kata sandi.
+
+Label dan pesan di laporan berasal dari berkas masukan, jadi diperlakukan
+sebagai teks tak tepercaya:
+
+- **CSV aman dari formula-injection.** Sel yang diawali `=`, `+`, `-`,
+  `@`, `|`, atau `%` — termasuk setelah whitespace/tab — diberi awalan
+  apostrof, sehingga label seperti `=rumus` dibaca spreadsheet sebagai
+  teks biasa, bukan rumus yang dieksekusi saat berkas dibuka. Quoting
+  koma dan kutip mengikuti modul `csv` Python.
+- **Karakter kontrol dan bidi dibuang** dari label, pesan, dan catatan
+  di ekspor JSON maupun CSV (termasuk ESC untuk kode ANSI dan karakter
+  pembalik arah teks U+202A–U+202E/U+2066–U+2069), supaya laporan tidak
+  bisa menyembunyikan atau membalik tampilan teksnya sendiri.
+
+### Profil kebijakan terinspirasi NIST SP 800-63B-4
+
+```bash
+python3 -m ujisandi nilai --profil nist-800-63b
+python3 -m ujisandi nilai --profil nist-800-63b --dengan-mfa
+python3 -m ujisandi nilai --profil nist-800-63b --konteks namalayanan,namauser
+```
+
+Opsi `--profil` menambahkan pemeriksaan kebijakan di samping skor
+kekuatan biasa, mengikuti angka SP 800-63B-4 (final 31 Juli 2025,
+§3.1.1.2): kata sandi faktor tunggal minimal **15 karakter**; sebagai
+bagian MFA minimal **8 karakter** (`--dengan-mfa`); sistem sebaiknya
+menerima panjang maksimum setidaknya **64 karakter** termasuk spasi dan
+Unicode; **tanpa aturan komposisi** (tidak wajib campuran
+huruf/angka/simbol); **tanpa pergantian berkala** (ganti hanya bila ada
+bukti kompromi); dan kata sandi baru **disaring utuh** terhadap daftar
+blokir kata yang umum, mudah ditebak, atau pernah bocor — di sini
+kamus lokal ringkas plus kata konteks layanan/pengguna dari
+`--konteks`, ditambah penolakan pengulangan blok dan deret berurutan
+panjang. Catatan sisi sistem (terima paste/password manager,
+rate-limit, hash lambat ber-salt) ikut dicetak sebagai pengingat.
+
+Contoh frasa kuat yang sama seperti di atas, kini dengan profilnya
+(bagian skornya sama persis, profilnya menyusul):
+
+```console
+$ printf 'kuda baterai jepit kertas benar' | python3 -m ujisandi nilai --stdin --profil nist-800-63b
+Skor: 4/4 — Sangat kuat
+...
+Profil kebijakan terinspirasi NIST SP 800-63B-4: LOLOS
+  [lolos] panjang-minimum: panjang 31 karakter; minimum 15 untuk kata sandi faktor tunggal (SP 800-63B-4 §3.1.1.2)
+  [lolos] saring-daftar-blokir: kata sandi utuh tidak ada di daftar blokir lokal (kamus ringkas; bukan korpus bocoran)
+  [lolos] tanpa-pola-berulang-berurutan: bukan pengulangan blok atau deret berurutan panjang
+
+Catatan untuk sisi sistem:
+  - Tanpa aturan komposisi: jangan wajibkan campuran huruf besar/kecil, angka, dan simbol — panjang dan penyaringan yang bekerja.
+  - Tanpa pergantian berkala: ganti kata sandi hanya bila ada bukti kompromi, bukan karena kalender.
+  - Terima panjang maksimum setidaknya 64 karakter, termasuk spasi dan Unicode, tanpa pemotongan diam-diam.
+  - Izinkan paste dan pengelola kata sandi (password manager).
+  - Batasi percobaan masuk yang gagal (rate-limit) dan simpan hash dengan algoritma lambat ber-salt (argon2id/bcrypt/scrypt).
+
+Batasan: Profil terinspirasi NIST SP 800-63B-4, bukan klaim kepatuhan: penyaringan memakai kamus ringkas lokal, bukan korpus bocoran, dan ketentuan sisi sistem tidak terverifikasi dari sini.
+```
+
+Jujur soal namanya: ini profil **terinspirasi** NIST, **bukan klaim
+patuh NIST**. Penyaringannya memakai kamus lokal ringkas (305 kata),
+bukan korpus bocoran sungguhan, dan ketentuan sisi sistem tidak bisa
+diverifikasi dari satu kata sandi — keduanya dikatakan terus terang di
+setiap keluaran profil. Dengan `--profil`, kode keluar `nilai` menjadi
+`0` hanya bila skor minimal 3 **dan** profil lolos, `1` bila salah
+satunya gagal, `2` bila masukan tidak valid (termasuk `--dengan-mfa`
+atau `--konteks` tanpa `--profil`). Tanpa `--profil`, perilaku `nilai`
+tidak berubah.
+
+
 ## Cara skor dihitung
 
 UjiSandi memperkirakan berapa **tebakan** yang dibutuhkan penyerang yang
@@ -312,7 +490,10 @@ sebulan melawan hash cepat tanpa salt.
 - Audit hash ditujukan untuk hash milikmu sendiri — misalnya memeriksa
   apakah kata sandi lama timmu mudah ditebak sebelum penyerang
   melakukannya. Kata sandi yang ditemukan audit tidak ditampilkan
-  tanpa `--tampilkan` eksplisit, dan tidak pernah ditulis ke berkas.
+  tanpa `--tampilkan` eksplisit, dan tidak pernah ditulis ke berkas:
+  ekspor JSON/CSV `audit-batch` tidak memuat plaintext walau
+  `--tampilkan` dipakai, dan sel CSV-nya di-escape dari
+  formula-injection serta dibersihkan dari karakter kontrol/bidi.
 
 ## Batasan jujur
 
@@ -331,7 +512,17 @@ sebulan melawan hash cepat tanpa salt.
   jutaan kata dan GPU penyerang jauh lebih kuat daripada alat ini.
 - bcrypt dan argon2 tidak bisa diaudit di sini karena tidak ada di
   pustaka standar Python; penolakannya dijelaskan terus terang, bukan
-  disamarkan sebagai "tidak ditemukan".
+  disamarkan sebagai "tidak ditemukan" — di `audit-batch` keduanya
+  menjadi baris `galat` per-baris, dan batch yang semua barisnya galat
+  berkode keluar `2`, bukan `0`.
+- Dedup kata dasar `audit-batch` menyimpan kata unik di memori, jadi
+  wordlist raksasa memakan RAM sebanding jumlah kata uniknya; dan
+  `--maks-kandidat` membatasi total pemeriksaan seluruh batch, jadi
+  batch besar bisa kena batas sebelum wordlist habis — itu dilaporkan
+  sebagai kena batas, bukan bersih.
+- Profil `nist-800-63b` terinspirasi NIST SP 800-63B-4, bukan klaim
+  patuh NIST: daftar blokirnya kamus lokal ringkas, bukan korpus
+  bocoran, dan ketentuan sisi sistemnya tidak terverifikasi dari sini.
 - Ini bukan pengganti pengelola kata sandi. Kata sandi terkuat adalah yang
   acak, unik per akun, dan tidak perlu kamu hafal — pakai password manager
   dan verifikasi dua langkah.
@@ -343,8 +534,14 @@ sebulan melawan hash cepat tanpa salt.
       pengenalan format hash (`kenali-hash`)
 - [x] Day-2: audit hash milik sendiri melawan wordlist + aturan mangling
       (kapitalisasi, akhiran angka/tahun, leet, balik) seperti John/Hashcat
-- [ ] Day-3: audit batch daftar hash + profil kebijakan (mis. NIST SP 800-63B),
-      ekspor laporan JSON/CSV tanpa plaintext
+- [x] Day-3: audit batch daftar hash + profil kebijakan terinspirasi
+      NIST SP 800-63B-4, ekspor laporan JSON/CSV tanpa plaintext.
+      Sekalian membereskan temuan audit malam 30 Des 2026 atas rancangan
+      Day-3: BOM wordlist/berkas batch yang membuat kata pertama lolos,
+      dedup kata dasar dan hash identik, galat per-baris alih-alih batch
+      batal, `--maks-kandidat` sebagai batas total seluruh batch,
+      formula-injection CSV, dan plaintext yang tidak boleh masuk ekspor
+      walau `--tampilkan` dipakai
 - [ ] Day-4: pengerasan, dokumentasi lengkap, rilis v0.2.0
 
 ## Pengembangan
