@@ -260,6 +260,196 @@ class TestBerkasContoh(unittest.TestCase):
         self.assertFalse(any(k.startswith("#") for k in kata))
 
 
+class BuatBerkasMixin:
+    def buat_berkas(self, isi, suffix=".txt"):
+        if isinstance(isi, str):
+            isi = isi.encode()
+        berkas = tempfile.NamedTemporaryFile(
+            "wb", suffix=suffix, delete=False)
+        berkas.write(isi)
+        berkas.close()
+        self.addCleanup(os.unlink, berkas.name)
+        return berkas.name
+
+
+class TestPerintahAuditBatch(BuatBerkasMixin, unittest.TestCase):
+    BCRYPT = ("$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJ"
+              "ZdL17lhWy")
+
+    def test_bom_wordlist_dan_berkas_batch_ketemu(self):
+        # Regresi audit malam 30 Des poin (a) + label diawali #.
+        wl = self.buat_berkas(b"\xef\xbb\xbfgaruda\n")
+        bf = self.buat_berkas(
+            "\ufeff#akun1\t" + md5("garuda") + "\n")
+        kode, keluar, _ = jalankan(
+            ["audit-batch", bf, "--wordlist", wl, "--tanpa-mangling"])
+        self.assertEqual(kode, 1)
+        self.assertIn("#akun1", keluar)
+        self.assertIn("ditemukan", keluar)
+        self.assertNotIn("garuda\n", keluar.replace("#akun1", ""))
+
+    def test_bom_wordlist_audit_hash_ketemu(self):
+        wl = self.buat_berkas(b"\xef\xbb\xbfgaruda\n")
+        kode, keluar, _ = jalankan(
+            ["audit-hash", md5("garuda"), "--wordlist", wl,
+             "--tanpa-mangling"])
+        self.assertEqual(kode, 1)
+        self.assertIn("DITEMUKAN", keluar)
+
+    def test_wordlist_kosong_kode_2_batch_dan_hash(self):
+        # Regresi audit pagi 31 Des: wordlist kosong menyesatkan.
+        wl = self.buat_berkas("\n\n")
+        bf = self.buat_berkas(md5("garuda") + "\n")
+        for argv in (["audit-batch", bf, "--wordlist", wl],
+                     ["audit-hash", md5("garuda"), "--wordlist", wl]):
+            kode, _, galat = jalankan(argv)
+            self.assertEqual(kode, 2, argv)
+            self.assertIn("wordlist kosong", galat)
+            self.assertNotIn("Traceback", galat)
+
+    def test_berkas_batch_rusak_kode_2_tanpa_traceback(self):
+        wl = self.buat_berkas("garuda\n")
+        for bf in ("/tidak/ada/batch-ini.txt",
+                   tempfile.gettempdir(),
+                   self.buat_berkas(b"\xff\xfe bukan utf8\n"),
+                   self.buat_berkas("# hanya komentar\n\n")):
+            kode, _, galat = jalankan(
+                ["audit-batch", bf, "--wordlist", wl])
+            self.assertEqual(kode, 2, bf)
+            self.assertIn("Galat", galat)
+            self.assertNotIn("Traceback", galat)
+
+    def test_bcrypt_di_tengah_kode_keluar(self):
+        # Poin (c): ada temuan=1, bersih sebagian galat=0,
+        # semua galat=2.
+        wl = self.buat_berkas("garuda\n")
+        bf = self.buat_berkas(
+            "satu\t" + md5("garuda") + "\n"
+            "dua\t" + self.BCRYPT + "\n")
+        kode, keluar, _ = jalankan(
+            ["audit-batch", bf, "--wordlist", wl, "--tanpa-mangling"])
+        self.assertEqual(kode, 1)
+        self.assertIn("galat", keluar)
+
+        bf = self.buat_berkas(
+            "satu\t" + md5("tidak-ada-xyz") + "\n"
+            "dua\t" + self.BCRYPT + "\n")
+        kode, keluar, _ = jalankan(
+            ["audit-batch", bf, "--wordlist", wl, "--tanpa-mangling"])
+        self.assertEqual(kode, 0)
+        self.assertIn("Galat: 1", keluar)
+
+        bf = self.buat_berkas(
+            "satu\t" + self.BCRYPT + "\n"
+            "dua\tbukan-hash\n")
+        kode, _, _ = jalankan(
+            ["audit-batch", bf, "--wordlist", wl, "--tanpa-mangling"])
+        self.assertEqual(kode, 2)
+
+    def test_maks_kandidat_total_dan_status_batas(self):
+        # Poin (d) lewat CLI + JSON.
+        wl = self.buat_berkas(
+            "".join(f"kata{i}\n" for i in range(10)))
+        bf = self.buat_berkas(
+            "".join(md5(f"tidak-ada-{i}") + "\n" for i in range(3)))
+        kode, keluar, _ = jalankan(
+            ["audit-batch", bf, "--wordlist", wl, "--tanpa-mangling",
+             "--maks-kandidat", "5", "--json"])
+        self.assertEqual(kode, 0)
+        data = json.loads(keluar)
+        self.assertEqual(data["jumlah_pemeriksaan"], 5)
+        self.assertEqual(data["maks_kandidat_total"], 5)
+        self.assertTrue(data["batas_kandidat_tercapai"])
+        self.assertIn("batas", [h["status"] for h in data["hasil"]])
+
+    def test_ekspor_tanpa_plaintext_walau_tampilkan(self):
+        # Poin (f): --tampilkan hanya untuk terminal.
+        wl = self.buat_berkas("sayang\n")
+        bf = self.buat_berkas("akun1\t" + md5("Sayang123") + "\n")
+        ej = self.buat_berkas("", suffix=".json")
+        ec = self.buat_berkas("", suffix=".csv")
+        kode, keluar, _ = jalankan(
+            ["audit-batch", bf, "--wordlist", wl, "--tampilkan",
+             "--ekspor-json", ej, "--ekspor-csv", ec])
+        self.assertEqual(kode, 1)
+        self.assertIn("Sayang123", keluar)  # terminal boleh
+        for jalur in (ej, ec):
+            with open(jalur, encoding="utf-8") as berkas:
+                isi = berkas.read()
+            self.assertNotIn("Sayang123", isi)
+            self.assertIn("kapital-awal+akhiran-123", isi)
+        with open(ej, encoding="utf-8") as berkas:
+            self.assertEqual(json.load(berkas)["jumlah_ditemukan"], 1)
+
+    def test_label_ansi_disanitasi_di_terminal(self):
+        wl = self.buat_berkas("garuda\n")
+        bf = self.buat_berkas(
+            "\x1b[31mjahat\u202e\t" + md5("garuda") + "\n")
+        kode, keluar, galat = jalankan(
+            ["audit-batch", bf, "--wordlist", wl, "--tanpa-mangling"])
+        self.assertEqual(kode, 1)
+        self.assertNotIn("\x1b", keluar + galat)
+        self.assertNotIn("\u202e", keluar + galat)
+
+    def test_ekspor_ke_direktori_kode_2(self):
+        wl = self.buat_berkas("garuda\n")
+        bf = self.buat_berkas(md5("garuda") + "\n")
+        kode, _, galat = jalankan(
+            ["audit-batch", bf, "--wordlist", wl,
+             "--ekspor-json", tempfile.gettempdir()])
+        self.assertEqual(kode, 2)
+        self.assertIn("direktori", galat)
+        self.assertNotIn("Traceback", galat)
+
+
+class TestNilaiProfil(unittest.TestCase):
+    def test_profil_gagal_kode_1_walau_skor_cukup(self):
+        kode, keluar, _ = jalankan(
+            ["nilai", "--stdin", "--profil", "nist-800-63b"],
+            "kuda-lari-pagi\n")  # 14 karakter, skor 3
+        self.assertEqual(kode, 1)
+        self.assertIn("TIDAK LOLOS", keluar)
+        self.assertIn("bukan klaim", keluar)
+        self.assertNotIn("kuda-lari-pagi", keluar)
+
+    def test_profil_lolos_kode_0(self):
+        kode, keluar, _ = jalankan(
+            ["nilai", "--stdin", "--profil", "nist-800-63b"],
+            "kuda-lari-pagi!\n")  # 15 karakter
+        self.assertEqual(kode, 0)
+        self.assertIn("Profil kebijakan", keluar)
+        self.assertIn(": LOLOS", keluar)
+
+    def test_dengan_mfa_melonggarkan_panjang(self):
+        kode, _, _ = jalankan(
+            ["nilai", "--stdin", "--profil", "nist-800-63b"],
+            "pendek12345\n")
+        self.assertEqual(kode, 1)
+        kode, keluar, _ = jalankan(
+            ["nilai", "--stdin", "--profil", "nist-800-63b",
+             "--dengan-mfa"], "pendek12345\n")
+        self.assertEqual(kode, 0)
+        self.assertIn(": LOLOS", keluar)
+
+    def test_konteks_dan_json_tanpa_kata_sandi(self):
+        kode, keluar, _ = jalankan(
+            ["nilai", "--stdin", "--profil", "nist-800-63b",
+             "--konteks", "layanancontohku", "--json"],
+            "layanancontohku\n")
+        self.assertEqual(kode, 1)
+        data = json.loads(keluar)
+        self.assertFalse(data["profil_kebijakan"]["lolos"])
+        self.assertIn("catatan_sistem", data["profil_kebijakan"])
+        self.assertNotIn("layanancontohku", keluar)
+
+    def test_opsi_profil_tanpa_profil_kode_2(self):
+        kode, _, galat = jalankan(
+            ["nilai", "--stdin", "--dengan-mfa"], "kuda1234\n")
+        self.assertEqual(kode, 2)
+        self.assertIn("--profil", galat)
+
+
+
 class TestUmum(unittest.TestCase):
     def test_tanpa_perintah_kode_2(self):
         kode, keluar, _ = jalankan([])
