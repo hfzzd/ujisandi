@@ -9,8 +9,11 @@ Keputusan desain yang disengaja:
 
 - Baris yang rusak/tidak didukung (mis. bcrypt di tengah daftar) menjadi
   baris hasil berstatus ``galat``; ia tidak membatalkan seluruh batch.
-- Hash yang identik persis hanya diaudit sekali; baris duplikatnya
-  memakai hasil yang sama dan ditandai ``duplikat``.
+- Hash yang sama hanya diaudit sekali; baris duplikatnya memakai hasil
+  yang sama dan ditandai ``duplikat``. Untuk hash hex murni dan
+  MySQL41 (``*`` + hex) kapital tidak membedakan hash, jadi kunci
+  dedupnya dinormalisasi huruf kecil. Format berlabel (PBKDF2/scrypt)
+  memuat base64 yang peka kapital, jadi kuncinya persis apa adanya.
 - Kata dasar duplikat di wordlist hanya dicoba sekali (urutan pertama
   dipertahankan). Tukar-menukarnya: kata dasar unik disimpan di memori,
   jadi wordlist raksasa memakan RAM sebanding jumlah kata uniknya.
@@ -22,6 +25,7 @@ Keputusan desain yang disengaja:
   eksplisit; ekspor laporan tidak pernah memintanya.
 """
 
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -97,7 +101,10 @@ def parse_baris_batch(baris_baris):
     """Ubah baris-baris teks jadi BarisBatch.
 
     Format per baris: ``hash`` saja, atau ``label<TAB>hash``. Baris
-    kosong dan baris diawali ``#`` dilewati (komentar). BOM UTF-8 di
+    kosong dan komentar (diawali ``#`` TANPA tab) dilewati; baris
+    ber-tab selalu di-parse sebagai label+hash, jadi label yang
+    diawali ``#`` (mis. ``#akun1<TAB>hash``) tidak hilang diam-diam.
+    BOM UTF-8 di
     awal baris pertama dibuang di sini juga, selain lewat encoding
     utf-8-sig saat berkas dibuka pemanggil.
     """
@@ -106,8 +113,10 @@ def parse_baris_batch(baris_baris):
         teks = mentah.rstrip("\r\n")
         if nomor == 1:
             teks = teks.lstrip("\ufeff")
-        if not teks.strip() or teks.lstrip().startswith("#"):
+        if not teks.strip():
             continue
+        if "\t" not in teks and teks.lstrip().startswith("#"):
+            continue  # komentar; baris ber-tab adalah label+hash
         if "\t" in teks:
             label, _, hash_teks = teks.partition("\t")
             label, hash_teks = label.strip(), hash_teks.strip()
@@ -116,6 +125,19 @@ def parse_baris_batch(baris_baris):
         hasil.append(BarisBatch(nomor=nomor, label=label,
                                 hash_teks=hash_teks))
     return hasil
+
+
+_HEX_MURNI = re.compile(r"[0-9a-fA-F]+")
+_MYSQL41 = re.compile(r"\*[0-9a-fA-F]+")
+
+
+def _kunci_dedup(hash_teks):
+    """Kunci dedup: hex/MySQL41 dinormalisasi huruf kecil (kapital
+    tidak membedakan hashnya), format berlabel persis apa adanya
+    karena base64 di dalamnya peka kapital."""
+    if _HEX_MURNI.fullmatch(hash_teks) or _MYSQL41.fullmatch(hash_teks):
+        return hash_teks.lower()
+    return hash_teks
 
 
 def audit_batch(baris, kata_dasar, pakai_mangling=True,
@@ -134,14 +156,15 @@ def audit_batch(baris, kata_dasar, pakai_mangling=True,
     mulai = time.monotonic()
 
     # Siapkan pemeriksa per hash unik; yang rusak jadi baris galat.
-    unik = {}       # hash_teks -> BarisBatch pertama
+    unik = {}       # kunci dedup -> BarisBatch pertama
     pemeriksa = {}  # id(baris pertama) -> Pemeriksa
     aktif = []      # baris pertama yang masih menunggu ketemu
     for b in baris:
-        if b.hash_teks in unik:
+        kunci = _kunci_dedup(b.hash_teks)
+        if kunci in unik:
             b.duplikat = True
             continue
-        unik[b.hash_teks] = b
+        unik[kunci] = b
         try:
             p = buat_pemeriksa(b.hash_teks)
         except ValueError as exc:
@@ -161,6 +184,12 @@ def audit_batch(baris, kata_dasar, pakai_mangling=True,
             terlihat.add(kata)
             kata_unik.append(kata)
     hasil.jumlah_kata = len(kata_unik)
+    if not kata_unik:
+        # Wordlist kosong bukan bukti hashnya kuat; menolak lebih
+        # jujur daripada melaporkan "tidak ditemukan" 0 pemeriksaan.
+        raise ValueError(
+            "wordlist kosong; tidak ada kata dasar yang bisa dicoba, "
+            "jadi hasil 'tidak ditemukan' akan menyesatkan")
 
     kandidat_terlihat = set()
     habis = False
@@ -202,7 +231,7 @@ def audit_batch(baris, kata_dasar, pakai_mangling=True,
     # Baris duplikat mewarisi hasil baris pertamanya.
     for b in baris:
         if b.duplikat:
-            sumber = unik[b.hash_teks]
+            sumber = unik[_kunci_dedup(b.hash_teks)]
             b.status = sumber.status
             b.algoritma = sumber.algoritma
             b.aturan = sumber.aturan

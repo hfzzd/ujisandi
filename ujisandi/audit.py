@@ -391,4 +391,9 @@ def audit_hash(hash_teks, kata_dasar, algoritma=None, pakai_mangling=True,
                 hasil.durasi_detik = time.monotonic() - mulai
                 return hasil
     hasil.durasi_detik = time.monotonic() - mulai
+    if hasil.jumlah_kata == 0:
+        # Sama seperti batch: wordlist kosong bukan bukti hash kuat.
+        raise ValueError(
+            "wordlist kosong; tidak ada kata dasar yang bisa dicoba, "
+            "jadi hasil 'tidak ditemukan' akan menyesatkan")
     return hasil
