@@ -76,3 +76,19 @@ class TestProfilNist(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRegresiAudit31DesKeyboard(unittest.TestCase):
+    """Audit sore 31 Des: pola papan ketik lolos profil NIST."""
+
+    def test_pola_keyboard_gagal_profil(self):
+        for sandi in ("qwertyuiopasdfg", "1qaz2wsx3edc4rfv"):
+            with self.subTest(sandi=sandi):
+                hasil = nilai_kebijakan(sandi)
+                self.assertFalse(pemeriksaan(
+                    hasil, "tanpa-pola-berulang-berurutan").lolos)
+                self.assertFalse(hasil.lolos)
+
+    def test_frasa_kuat_tetap_lolos(self):
+        self.assertTrue(
+            nilai_kebijakan("buku-jendela-kopi-langit").lolos)

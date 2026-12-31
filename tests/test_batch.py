@@ -178,6 +178,21 @@ class TestEksporAman(unittest.TestCase):
         self.assertNotIn("\u202e", teks_csv)
         self.assertNotIn("\x1b", teks_csv)
 
+    def test_karakter_format_cf_dibuang(self):
+        # Audit sore 31 Des: Cf tak terlihat lolos bersihkan_teks.
+        for cp in (0x200B, 0x200E, 0x200F, 0x061C, 0x00AD):
+            label = "akun" + chr(cp) + "1"
+            self.assertEqual(bersihkan_teks(label), "akun1", hex(cp))
+        # ZWNJ/ZWJ dipertahankan: pembentuk huruf sah Arab/Indic.
+        for cp in (0x200C, 0x200D):
+            label = "akun" + chr(cp) + "1"
+            self.assertEqual(bersihkan_teks(label), label, hex(cp))
+        # Label yang menyembunyikan awal rumus di balik ZWSP tetap
+        # di-escape setelah karakternya dibuang.
+        teks = ekspor_csv(self.hasil_dengan_label("\u200b=cmd"))
+        sel = list(csv.reader(io.StringIO(teks)))[1][1]
+        self.assertEqual(sel, "'=cmd")
+
     def test_ekspor_tidak_memuat_plaintext(self):
         # Poin (f): cukup aturan mangling, bukan kata sandinya.
         baris = parse_baris_batch(["akun1\t" + md5("Sayang123")])

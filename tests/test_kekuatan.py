@@ -111,3 +111,21 @@ class TestKeamananKeluaran(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRegresiAudit31DesKeyboard(unittest.TestCase):
+    """Audit sore 31 Des: gabungan run papan ketik lolos skor 4."""
+
+    def test_gabungan_run_baris_skor_rendah(self):
+        hasil = nilai("qwertyuiopasdfg")
+        self.assertIn("keyboard", jenis_temuan(hasil))
+        self.assertLessEqual(hasil.skor, 1)
+
+    def test_gabungan_run_kolom_skor_rendah(self):
+        hasil = nilai("1qaz2wsx3edc4rfv")
+        self.assertIn("keyboard", jenis_temuan(hasil))
+        self.assertLessEqual(hasil.skor, 2)
+
+    def test_frasa_kuat_tetap_skor_tinggi(self):
+        self.assertGreaterEqual(
+            nilai("buku jendela kopi langit sepeda hujan").skor, 3)
