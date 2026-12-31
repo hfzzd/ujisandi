@@ -27,8 +27,14 @@ _LEET = str.maketrans({
 
 _BARIS_KEYBOARD = (
     "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm",
-    "qazwsxedc", "1qaz2wsx",
 )
+# Kolom papan ketik QWERTY: pola seperti 1qaz2wsx3edc4rfv adalah
+# gabungan kolom-kolom ini, bukan satu baris.
+_KOLOM_KEYBOARD = (
+    "1qaz", "2wsx", "3edc", "4rfv", "5tgb",
+    "6yhn", "7ujm", "8ik", "9ol", "0p",
+)
+_DERET_KEYBOARD = _BARIS_KEYBOARD + _KOLOM_KEYBOARD
 
 LABEL_SKOR = ("Sangat lemah", "Lemah", "Sedang", "Kuat", "Sangat kuat")
 
@@ -169,19 +175,53 @@ def _run_terpanjang(sandi, alfabet):
     return terbaik
 
 
+def run_keyboard(sandi):
+    """Segmentasi pola papan ketik: daftar panjang run >= 4.
+
+    Run adalah potongan berurutan (maju/mundur) pada satu baris atau
+    kolom QWERTY. Segmentasi serakah dari kiri mengambil run
+    terpanjang di tiap posisi, jadi gabungan beberapa run seperti
+    qwertyuiop+asdfg atau 1qaz+2wsx+3edc+4rfv terhitung sebagai
+    beberapa pola murah, bukan satu run panjang ditambah sisa acak.
+    Mengembalikan (daftar_panjang_run, jumlah_karakter_tercakup).
+    """
+    rendah = sandi.lower()
+    deret = _DERET_KEYBOARD + tuple(d[::-1] for d in _DERET_KEYBOARD)
+    runs = []
+    tercakup = 0
+    i = 0
+    while i < len(rendah):
+        terpanjang = 0
+        for d in deret:
+            maks = min(len(d), len(rendah) - i)
+            for panjang in range(maks, max(terpanjang, 3), -1):
+                if rendah[i:i + panjang] in d:
+                    terpanjang = panjang
+                    break
+        if terpanjang >= 4:
+            runs.append(terpanjang)
+            tercakup += terpanjang
+            i += terpanjang
+        else:
+            i += 1
+    return runs, tercakup
+
+
 def _kandidat_urutan(sandi, temuan):
     rendah = sandi.lower()
     run = max(
         _run_terpanjang(rendah, "abcdefghijklmnopqrstuvwxyz"),
         _run_terpanjang(rendah, "0123456789"),
     )
-    keyboard = max(_run_terpanjang(rendah, baris) for baris in _BARIS_KEYBOARD)
-    if keyboard >= 4 and keyboard >= run:
+    runs, tercakup = run_keyboard(sandi)
+    if runs and tercakup > run:
         temuan.append(Temuan(
             "keyboard",
             "Mengandung pola papan ketik berurutan yang sangat umum dicoba."))
-        sisa = len(sandi) - keyboard
-        return math.log10(50 * max(keyboard, 1)) + sisa * math.log10(36)
+        # Tiap run murah ditebak (titik awal + arah + panjang);
+        # karakter di luar run tetap dinilai per karakter.
+        sisa = len(sandi) - tercakup
+        return len(runs) * math.log10(60) + sisa * math.log10(36)
     if run >= 4:
         temuan.append(Temuan(
             "urutan",

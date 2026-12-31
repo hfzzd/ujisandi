@@ -24,6 +24,7 @@ pengingat, tidak bisa diverifikasi dari satu kata sandi.
 from dataclasses import dataclass, field
 
 from .kamus import PERINGKAT
+from .kekuatan import run_keyboard
 
 MIN_PANJANG_TUNGGAL = 15   # faktor tunggal (SP 800-63B-4 §3.1.1.2)
 MIN_PANJANG_MFA = 8        # bagian dari MFA
@@ -110,6 +111,18 @@ def _berurutan(sandi):
     return False
 
 
+def _pola_keyboard(sandi):
+    """Sebagian besar kata sandi berupa run baris/kolom QWERTY.
+
+    Contoh yang wajib gagal: qwertyuiopasdfg (dua run baris) dan
+    1qaz2wsx3edc4rfv (empat run kolom). Satu run pendek di tengah
+    kata sandi acak panjang tidak menggagalkan profil sendirian;
+    penalti skornya ditangani mesin kekuatan.
+    """
+    runs, tercakup = run_keyboard(sandi)
+    return tercakup >= 8 and tercakup >= 0.7 * len(sandi)
+
+
 def nilai_kebijakan(sandi, dengan_mfa=False, konteks=()):
     """Periksa satu kata sandi terhadap profil terinspirasi NIST.
 
@@ -143,13 +156,16 @@ def nilai_kebijakan(sandi, dengan_mfa=False, konteks=()):
             "kata sandi utuh tidak ada di daftar blokir lokal "
             "(kamus ringkas; bukan korpus bocoran)")))
 
-    pola = _berulang(sandi) or _berurutan(sandi)
+    pola = (_berulang(sandi) or _berurutan(sandi)
+            or _pola_keyboard(sandi))
     hasil.pemeriksaan.append(Pemeriksaan(
         nama="tanpa-pola-berulang-berurutan",
         lolos=not pola,
         keterangan=(
-            "berupa pengulangan/deret berurutan yang mudah ditebak; "
+            "berupa pengulangan, deret berurutan, atau pola papan "
+            "ketik yang mudah ditebak; "
             "kategori ini termasuk yang wajib disaring"
             if pola else
-            "bukan pengulangan blok atau deret berurutan panjang")))
+            "bukan pengulangan blok, deret berurutan panjang, "
+            "atau pola papan ketik")))
     return hasil
