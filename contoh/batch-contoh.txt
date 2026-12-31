@@ -1,0 +1,26 @@
+# Contoh daftar hash DUMMY untuk latihan `audit-batch`.
+#
+# PERINGATAN: semua baris di bawah ini dummy berlabel jelas — hash lemah
+# sengaja dibuat dari variasi kata di contoh/wordlist-contoh.txt, hash
+# bcrypt adalah contoh publik dari dokumentasi OpenBSD, dan hash kuat
+# berasal dari frasa contoh di README. Jangan pernah menaruh hash asli
+# milikmu (atau orang lain) di berkas contoh mana pun, dan hanya audit
+# hash milikmu sendiri atau yang kamu punya izin tertulis untuk mengujinya.
+#
+# Format: label<TAB>hash per baris. Baris diawali # tanpa tab adalah
+# komentar; baris kosong dilewati.
+#
+# Cara mencoba (dari akar repo):
+#   python3 -m ujisandi audit-batch contoh/batch-contoh.txt --wordlist contoh/wordlist-contoh.txt
+#   python3 -m ujisandi audit-batch contoh/batch-contoh.txt --wordlist contoh/wordlist-contoh.txt --ekspor-csv /tmp/laporan.csv
+#
+# Hasil yang diharapkan: baris lemah DITEMUKAN (aturan mangling saja,
+# tanpa plaintext), baris bcrypt menjadi galat per-baris yang jujur
+# (bcrypt tidak bisa diaudit pustaka standar Python, batch tidak batal),
+# baris kuat tidak ditemukan, dan baris duplikat diaudit sekali saja.
+# Kode keluar 1 karena ada temuan.
+
+akun-dummy-lemah	d7e5b94bf3887cd7b420662388c14870
+akun-dummy-bcrypt	$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy
+akun-dummy-kuat	5e1bfd1ba2670c09730fd6512118b3f6
+akun-dummy-duplikat	d7e5b94bf3887cd7b420662388c14870
