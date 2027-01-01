@@ -129,3 +129,21 @@ class TestRegresiAudit31DesKeyboard(unittest.TestCase):
     def test_frasa_kuat_tetap_skor_tinggi(self):
         self.assertGreaterEqual(
             nilai("buku jendela kopi langit sepeda hujan").skor, 3)
+
+
+class TestRegresiAuditPagi1JanKeyboard(unittest.TestCase):
+    """Audit pagi 1 Jan: zigzag kolom & baris shift lolos skor 4."""
+
+    def test_walk_zigzag_kolom_skor_rendah(self):
+        hasil = nilai("qazwsxedcrfvtgb")
+        self.assertIn("keyboard", jenis_temuan(hasil))
+        self.assertLessEqual(hasil.skor, 1)
+
+    def test_baris_simbol_shift_skor_rendah(self):
+        hasil = nilai("!@#$%^&*()_+{}|")
+        self.assertIn("keyboard", jenis_temuan(hasil))
+        self.assertLessEqual(hasil.skor, 1)
+
+    def test_frasa_kuat_tetap_skor_tinggi(self):
+        self.assertGreaterEqual(
+            nilai("buku jendela kopi langit sepeda hujan").skor, 3)

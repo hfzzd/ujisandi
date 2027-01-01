@@ -92,3 +92,19 @@ class TestRegresiAudit31DesKeyboard(unittest.TestCase):
     def test_frasa_kuat_tetap_lolos(self):
         self.assertTrue(
             nilai_kebijakan("buku-jendela-kopi-langit").lolos)
+
+
+class TestRegresiAuditPagi1JanKeyboard(unittest.TestCase):
+    """Audit pagi 1 Jan: zigzag kolom & baris shift lolos profil."""
+
+    def test_zigzag_dan_shift_gagal_profil(self):
+        for sandi in ("qazwsxedcrfvtgb", "!@#$%^&*()_+{}|"):
+            with self.subTest(sandi=sandi):
+                hasil = nilai_kebijakan(sandi)
+                self.assertFalse(pemeriksaan(
+                    hasil, "tanpa-pola-berulang-berurutan").lolos)
+                self.assertFalse(hasil.lolos)
+
+    def test_frasa_kuat_tetap_lolos(self):
+        self.assertTrue(
+            nilai_kebijakan("buku-jendela-kopi-langit").lolos)

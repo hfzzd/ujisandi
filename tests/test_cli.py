@@ -401,6 +401,63 @@ class TestPerintahAuditBatch(BuatBerkasMixin, unittest.TestCase):
         self.assertIn("direktori", galat)
         self.assertNotIn("Traceback", galat)
 
+    def test_ekspor_induk_tidak_ada_kode_2_sebelum_audit(self):
+        # Audit sore 31 Des poin (b): jalur ekspor divalidasi
+        # sebelum audit, jadi tidak ada hasil mahal yang hilang.
+        wl = self.buat_berkas("garuda\n")
+        bf = self.buat_berkas(md5("garuda") + "\n")
+        tujuan = os.path.join(tempfile.gettempdir(),
+                              "ujisandi-tidak-ada-xyz", "laporan.json")
+        kode, keluar, galat = jalankan(
+            ["audit-batch", bf, "--wordlist", wl,
+             "--ekspor-json", tujuan])
+        self.assertEqual(kode, 2)
+        self.assertIn("induk", galat)
+        self.assertEqual(keluar, "")
+        self.assertNotIn("Traceback", galat)
+
+    def test_ekspor_json_csv_berkas_sama_kode_2(self):
+        # Audit sore 31 Des poin (c): CSV tidak boleh diam-diam
+        # menimpa JSON di berkas yang sama.
+        wl = self.buat_berkas("garuda\n")
+        bf = self.buat_berkas(md5("garuda") + "\n")
+        sama = self.buat_berkas("isi lama\n")
+        kode, _, galat = jalankan(
+            ["audit-batch", bf, "--wordlist", wl,
+             "--ekspor-json", sama, "--ekspor-csv", sama])
+        self.assertEqual(kode, 2)
+        self.assertIn("sama", galat)
+        with open(sama, encoding="utf-8") as berkas:
+            self.assertEqual(berkas.read(), "isi lama\n")
+
+    def test_ekspor_menunjuk_masukan_kode_2_tidak_tertimpa(self):
+        # Poin (c): ekspor ke wordlist/berkas daftar hash (termasuk
+        # lewat symlink) ditolak dan masukannya tetap utuh.
+        wl = self.buat_berkas("garuda\n")
+        bf = self.buat_berkas(md5("garuda") + "\n")
+        for tujuan, isi_asli in ((wl, "garuda\n"),
+                                 (bf, md5("garuda") + "\n")):
+            kode, _, galat = jalankan(
+                ["audit-batch", bf, "--wordlist", wl,
+                 "--ekspor-csv", tujuan])
+            self.assertEqual(kode, 2, tujuan)
+            self.assertIn("masukan", galat)
+            with open(tujuan, encoding="utf-8") as berkas:
+                self.assertEqual(berkas.read(), isi_asli)
+        tautan = wl + ".tautan"
+        try:
+            os.symlink(wl, tautan)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink tidak tersedia")
+        self.addCleanup(os.unlink, tautan)
+        kode, _, galat = jalankan(
+            ["audit-batch", bf, "--wordlist", wl,
+             "--ekspor-csv", tautan])
+        self.assertEqual(kode, 2)
+        self.assertIn("masukan", galat)
+        with open(wl, encoding="utf-8") as berkas:
+            self.assertEqual(berkas.read(), "garuda\n")
+
 
 class TestNilaiProfil(unittest.TestCase):
     def test_profil_gagal_kode_1_walau_skor_cukup(self):

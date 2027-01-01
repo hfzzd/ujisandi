@@ -205,3 +205,19 @@ class TestEksporAman(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRegresiAuditPagi1JanCsv(unittest.TestCase):
+    """Audit pagi 1 Jan: label diawali ZWJ/ZWNJ lolos escape CSV."""
+
+    def hasil_dengan_label(self, label):
+        baris = BarisBatch(nomor=1, label=label, status="galat")
+        return HasilBatch(baris=[baris])
+
+    def test_label_zwj_zwnj_di_escape(self):
+        for label in ("\u200d=cmd", "\u200c=cmd", " \u200d+cmd"):
+            with self.subTest(label=repr(label)):
+                teks = ekspor_csv(self.hasil_dengan_label(label))
+                sel = list(csv.reader(io.StringIO(teks)))[1][1]
+                self.assertTrue(sel.startswith("'"), repr(sel))
+                self.assertTrue(sel.endswith("cmd"), repr(sel))
