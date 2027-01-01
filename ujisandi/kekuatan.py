@@ -26,15 +26,38 @@ _LEET = str.maketrans({
 })
 
 _BARIS_KEYBOARD = (
-    "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm",
+    "`1234567890-=", "qwertyuiop[]\\", "asdfghjkl;'", "zxcvbnm,./",
 )
 # Kolom papan ketik QWERTY: pola seperti 1qaz2wsx3edc4rfv adalah
 # gabungan kolom-kolom ini, bukan satu baris.
 _KOLOM_KEYBOARD = (
     "1qaz", "2wsx", "3edc", "4rfv", "5tgb",
-    "6yhn", "7ujm", "8ik", "9ol", "0p",
+    "6yhn", "7ujm", "8ik", "9ol", "0p", "-[;/", "=]'", "\\",
 )
 _DERET_KEYBOARD = _BARIS_KEYBOARD + _KOLOM_KEYBOARD
+
+# Karakter shift dipetakan ke tombol dasarnya: baris simbol
+# !@#$%^&*()_+{}| adalah tombol yang sama dengan 1234567890-=[]\,
+# jadi pola papan ketiknya harus terdeteksi sama persis.
+_SHIFT_KE_DASAR = str.maketrans({
+    "~": "`", "!": "1", "@": "2", "#": "3", "$": "4", "%": "5",
+    "^": "6", "&": "7", "*": "8", "(": "9", ")": "0", "_": "-",
+    "+": "=", "{": "[", "}": "]", "|": "\\", ":": ";", '"': "'",
+    "<": ",", ">": ".", "?": "/",
+})
+
+# Koordinat tiap tombol untuk deteksi walk zigzag: (garis, posisi)
+# pada sumbu kolom dan pada sumbu baris.
+_POSISI_KOLOM = {
+    c: (garis, posisi)
+    for garis, kolom in enumerate(_KOLOM_KEYBOARD)
+    for posisi, c in enumerate(kolom)
+}
+_POSISI_BARIS = {
+    c: (garis, posisi)
+    for garis, baris in enumerate(_BARIS_KEYBOARD)
+    for posisi, c in enumerate(baris)
+}
 
 LABEL_SKOR = ("Sangat lemah", "Lemah", "Sedang", "Kuat", "Sangat kuat")
 
@@ -175,17 +198,68 @@ def _run_terpanjang(sandi, alfabet):
     return terbaik
 
 
+def _panjang_walk(teks, awal, posisi_tombol):
+    """Panjang walk zigzag mulai di ``awal`` pada satu sumbu, atau 0.
+
+    Walk adalah gabungan potongan (chunk) pasangan/tripel tombol
+    berurutan pada garis-garis yang bersebelahan: tiap chunk berjalan
+    searah pada satu kolom/baris, chunk berikutnya pindah ke
+    kolom/baris sebelahnya (arah jalan boleh sama atau berbalik,
+    pola ular). Contoh kolom: qaz|wsx|edc|rfv|tgb, qa|ws|ed|rf,
+    qaz|xsw|edc. Contoh baris: qwe|asd|zxc. Minimal dua chunk dan
+    enam karakter supaya kata biasa tidak ikut tertangkap.
+    """
+    i = awal
+    garis_sebelumnya = None
+    langkah_garis = 0
+    chunk = 0
+    while i + 1 < len(teks):
+        pertama = posisi_tombol.get(teks[i])
+        kedua = posisi_tombol.get(teks[i + 1])
+        if pertama is None or kedua is None:
+            break
+        garis, posisi = pertama
+        if kedua[0] != garis or abs(kedua[1] - posisi) != 1:
+            break
+        if garis_sebelumnya is not None:
+            if langkah_garis == 0:
+                if abs(garis - garis_sebelumnya) != 1:
+                    break
+                langkah_garis = garis - garis_sebelumnya
+            elif garis != garis_sebelumnya + langkah_garis:
+                break
+        arah = kedua[1] - posisi
+        j = i + 2
+        posisi_terakhir = kedua[1]
+        while j < len(teks):
+            berikut = posisi_tombol.get(teks[j])
+            if (berikut is None or berikut[0] != garis
+                    or berikut[1] != posisi_terakhir + arah):
+                break
+            posisi_terakhir = berikut[1]
+            j += 1
+        chunk += 1
+        garis_sebelumnya = garis
+        i = j
+    if chunk >= 2 and i - awal >= 6:
+        return i - awal
+    return 0
+
+
 def run_keyboard(sandi):
     """Segmentasi pola papan ketik: daftar panjang run >= 4.
 
     Run adalah potongan berurutan (maju/mundur) pada satu baris atau
-    kolom QWERTY. Segmentasi serakah dari kiri mengambil run
+    kolom QWERTY, atau satu walk zigzag antar kolom/baris
+    (qazwsxedcrfvtgb). Karakter shift dinilai sebagai tombol
+    dasarnya, jadi !@#$%^&*()_+{}| terbaca sama dengan
+    1234567890-=[]\\. Segmentasi serakah dari kiri mengambil pola
     terpanjang di tiap posisi, jadi gabungan beberapa run seperti
     qwertyuiop+asdfg atau 1qaz+2wsx+3edc+4rfv terhitung sebagai
     beberapa pola murah, bukan satu run panjang ditambah sisa acak.
     Mengembalikan (daftar_panjang_run, jumlah_karakter_tercakup).
     """
-    rendah = sandi.lower()
+    rendah = sandi.lower().translate(_SHIFT_KE_DASAR)
     deret = _DERET_KEYBOARD + tuple(d[::-1] for d in _DERET_KEYBOARD)
     runs = []
     tercakup = 0
@@ -198,6 +272,10 @@ def run_keyboard(sandi):
                 if rendah[i:i + panjang] in d:
                     terpanjang = panjang
                     break
+        terpanjang = max(
+            terpanjang,
+            _panjang_walk(rendah, i, _POSISI_KOLOM),
+            _panjang_walk(rendah, i, _POSISI_BARIS))
         if terpanjang >= 4:
             runs.append(terpanjang)
             tercakup += terpanjang
@@ -218,10 +296,14 @@ def _kandidat_urutan(sandi, temuan):
         temuan.append(Temuan(
             "keyboard",
             "Mengandung pola papan ketik berurutan yang sangat umum dicoba."))
-        # Tiap run murah ditebak (titik awal + arah + panjang);
-        # karakter di luar run tetap dinilai per karakter.
+        # Tiap run/walk murah ditebak (titik awal + arah + pola
+        # belokan); tiap karakter pola hanya menambah sedikit
+        # pilihan panjang/arah, jauh di bawah karakter acak.
+        # Karakter di luar pola tetap dinilai per karakter.
         sisa = len(sandi) - tercakup
-        return len(runs) * math.log10(60) + sisa * math.log10(36)
+        return (len(runs) * math.log10(60)
+                + tercakup * math.log10(1.5)
+                + sisa * math.log10(36))
     if run >= 4:
         temuan.append(Temuan(
             "urutan",

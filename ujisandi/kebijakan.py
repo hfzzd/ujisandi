@@ -112,10 +112,12 @@ def _berurutan(sandi):
 
 
 def _pola_keyboard(sandi):
-    """Sebagian besar kata sandi berupa run baris/kolom QWERTY.
+    """Sebagian besar kata sandi berupa pola papan ketik QWERTY.
 
-    Contoh yang wajib gagal: qwertyuiopasdfg (dua run baris) dan
-    1qaz2wsx3edc4rfv (empat run kolom). Satu run pendek di tengah
+    Contoh yang wajib gagal: qwertyuiopasdfg (dua run baris),
+    1qaz2wsx3edc4rfv (empat run kolom), qazwsxedcrfvtgb (walk
+    zigzag antar kolom), dan baris simbol shift !@#$%^&*()_+{}|
+    (tombol dasarnya 1234567890-=[]\\). Satu run pendek di tengah
     kata sandi acak panjang tidak menggagalkan profil sendirian;
     penalti skornya ditangani mesin kekuatan.
     """
