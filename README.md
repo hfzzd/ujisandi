@@ -23,6 +23,13 @@ penilaian bisa ditambah profil kebijakan terinspirasi NIST SP 800-63B-4
 Hanya memakai pustaka standar Python 3.9+. Tidak ada dependensi, tidak
 ada jaringan.
 
+**Versi 0.2.0** merangkum empat perintahnya: `nilai` (skor kekuatan +
+profil kebijakan opsional), `kenali-hash` (pengenalan format hash),
+`audit-hash` (audit satu hash milik sendiri melawan wordlist + mangling),
+dan `audit-batch` (audit satu berkas daftar hash sekaligus, dengan ekspor
+laporan JSON/CSV tanpa plaintext). Day-4 adalah hari pengerasan sebelum
+rilis ini — lihat catatan audit di roadmap di bawah.
+
 ## Cara pakai
 
 ### Menilai kata sandi: `nilai`
@@ -372,14 +379,31 @@ Label dan pesan di laporan berasal dari berkas masukan, jadi diperlakukan
 sebagai teks tak tepercaya:
 
 - **CSV aman dari formula-injection.** Sel yang diawali `=`, `+`, `-`,
-  `@`, `|`, atau `%` — termasuk setelah whitespace/tab — diberi awalan
-  apostrof, sehingga label seperti `=rumus` dibaca spreadsheet sebagai
-  teks biasa, bukan rumus yang dieksekusi saat berkas dibuka. Quoting
-  koma dan kutip mengikuti modul `csv` Python.
-- **Karakter kontrol dan bidi dibuang** dari label, pesan, dan catatan
-  di ekspor JSON maupun CSV (termasuk ESC untuk kode ANSI dan karakter
-  pembalik arah teks U+202A–U+202E/U+2066–U+2069), supaya laporan tidak
-  bisa menyembunyikan atau membalik tampilan teksnya sendiri.
+  `@`, `|`, atau `%` — termasuk setelah whitespace/tab, dan termasuk
+  setelah ZWNJ/ZWJ yang dipertahankan (lihat poin berikutnya) — diberi
+  awalan apostrof, sehingga label seperti `=rumus` dibaca spreadsheet
+  sebagai teks biasa, bukan rumus yang dieksekusi saat berkas dibuka.
+  Quoting koma dan kutip mengikuti modul `csv` Python.
+- **Karakter kontrol, bidi, dan format tak terlihat dibuang** dari label,
+  pesan, dan catatan di ekspor JSON maupun CSV maupun keluaran terminal:
+  karakter kontrol (termasuk ESC untuk kode ANSI), pembalik arah teks
+  (U+202A–U+202E/U+2066–U+2069), dan kategori format Unicode Cf — antara
+  lain ZWSP (U+200B), penanda arah LRM/RLM/ALM (U+200E/U+200F/U+061C),
+  soft hyphen (U+00AD), dan BOM (U+FEFF) — supaya laporan tidak bisa
+  menyembunyikan atau menyamarkan tampilan teksnya sendiri. Pengecualian
+  yang disengaja: ZWNJ (U+200C) dan ZWJ (U+200D) **dipertahankan**,
+  karena keduanya pembentuk huruf yang sah dalam skrip Arab/Persia/Indic;
+  label yang diawali keduanya tetap ter-escape dari formula-injection.
+- **Jalur ekspor divalidasi sebelum audit dimulai.** `--ekspor-json` /
+  `--ekspor-csv` yang menunjuk direktori, direktori induk yang tidak ada,
+  atau berkas yang tidak bisa ditulis ditolak di awal dengan kode keluar
+  `2` — bukan setelah audit (yang untuk hash lambat PBKDF2/scrypt bisa
+  mahal) selesai. Tabrakan jalur juga ditolak sebelum audit: kedua ekspor
+  ke berkas yang sama, atau ekspor yang sama dengan berkas daftar hash /
+  wordlist masukan (termasuk lewat symlink/hardlink), adalah galat jelas
+  kode `2` dan berkas masukan tidak tertimpa. Laporan terminal dicetak
+  lebih dulu sebelum ekspor ditulis, jadi kegagalan tulis di tengah jalan
+  pun tidak menghilangkan hasil auditnya.
 
 ### Profil kebijakan terinspirasi NIST SP 800-63B-4
 
@@ -425,6 +449,32 @@ Catatan untuk sisi sistem:
 Batasan: Profil terinspirasi NIST SP 800-63B-4, bukan klaim kepatuhan: penyaringan memakai kamus ringkas lokal, bukan korpus bocoran, dan ketentuan sisi sistem tidak terverifikasi dari sini.
 ```
 
+Panjang saja tidak cukup: pola papan ketik yang digabungkan dari
+beberapa baris/kolom juga gagal, walau panjangnya memenuhi minimum.
+Contoh asli berikut diverifikasi menjalankan CLI-nya (kata sandi contoh
+dummy lewat `--stdin`):
+
+```console
+$ printf 'qwertyuiopasdfg' | python3 -m ujisandi nilai --stdin --profil nist-800-63b
+Skor: 1/4 — Lemah
+Entropi efektif: 14.7 bit (panjang 15 karakter)
+...
+Pola yang terdeteksi:
+  - Mengandung kata umum dari kamus kata sandi bocor; penyerang mencoba kata-kata ini paling dulu.
+  - Mengandung pola papan ketik berurutan yang sangat umum dicoba.
+...
+Profil kebijakan terinspirasi NIST SP 800-63B-4: TIDAK LOLOS
+  [lolos] panjang-minimum: panjang 15 karakter; minimum 15 untuk kata sandi faktor tunggal (SP 800-63B-4 §3.1.1.2)
+  [lolos] saring-daftar-blokir: kata sandi utuh tidak ada di daftar blokir lokal (kamus ringkas; bukan korpus bocoran)
+  [gagal] tanpa-pola-berulang-berurutan: berupa pengulangan, deret berurutan, atau pola papan ketik yang mudah ditebak; kategori ini termasuk yang wajib disaring
+```
+
+Kode keluarnya `1`. Jalan papan ketik lain yang sama mudahnya ditebak —
+gabungan kolom `1qaz2wsx3edc4rfv`, zigzag kolom `qazwsxedcrfvtgb`, dan
+baris simbol shift `!@#$%^&*()_+{}|` — juga dinilai skor rendah dan gagal
+profil, sementara frasa beberapa kata yang tidak berhubungan tetap skor
+4/4 dan lolos.
+
 Jujur soal namanya: ini profil **terinspirasi** NIST, **bukan klaim
 patuh NIST**. Penyaringannya memakai kamus lokal ringkas (305 kata),
 bukan korpus bocoran sungguhan, dan ketentuan sisi sistem tidak bisa
@@ -458,8 +508,11 @@ penyerang. Pola yang diperiksa:
 - kata umum dari kamus ringkas 305 kata Indonesia/Inggris yang sering
   muncul di kebocoran kata sandi, termasuk variasi leet (`p@ssw0rd`),
   kapitalisasi, dan akhiran angka/tahun;
-- urutan (`abcd`, `1234`, terbalik juga) dan jalan papan ketik (`qwerty`,
-  `1qaz2wsx`);
+- urutan (`abcd`, `1234`, terbalik juga) dan jalan papan ketik QWERTY:
+  run pada baris (`qwerty`, `asdfgh`) maupun kolom (`1qaz`, `2wsx`),
+  gabungan beberapa run (`qwertyuiopasdfg`, `1qaz2wsx3edc4rfv`), walk
+  zigzag antar kolom/baris bersebelahan (`qazwsxedcrfvtgb`), dan baris
+  simbol shift yang dibaca sebagai tombol dasarnya (`!@#$%^&*()_+{}|`);
 - pengulangan karakter dan blok (`aaaa`, `abcabc`);
 - tanggal dan tahun (`17081945`, `2024`);
 - info pribadi yang kamu berikan lewat `--info-pribadi`;
@@ -493,7 +546,9 @@ sebulan melawan hash cepat tanpa salt.
   tanpa `--tampilkan` eksplisit, dan tidak pernah ditulis ke berkas:
   ekspor JSON/CSV `audit-batch` tidak memuat plaintext walau
   `--tampilkan` dipakai, dan sel CSV-nya di-escape dari
-  formula-injection serta dibersihkan dari karakter kontrol/bidi.
+  formula-injection serta dibersihkan dari karakter kontrol, bidi, dan
+  format tak terlihat (Cf, kecuali ZWNJ/ZWJ). Jalur ekspor divalidasi
+  sebelum audit dan tabrakan dengan berkas masukan ditolak.
 
 ## Batasan jujur
 
@@ -523,6 +578,10 @@ sebulan melawan hash cepat tanpa salt.
 - Profil `nist-800-63b` terinspirasi NIST SP 800-63B-4, bukan klaim
   patuh NIST: daftar blokirnya kamus lokal ringkas, bukan korpus
   bocoran, dan ketentuan sisi sistemnya tidak terverifikasi dari sini.
+- Deteksi pola papan ketik hanya untuk tata letak QWERTY dan pola yang
+  dikenalnya (run baris/kolom, gabungannya, zigzag, baris simbol shift);
+  tata letak lain (mis. Dvorak/AZERTY) dan jalan papan ketik yang lebih
+  berliku bisa saja tidak tertangkap. Skor tetap perkiraan, bukan vonis.
 - Ini bukan pengganti pengelola kata sandi. Kata sandi terkuat adalah yang
   acak, unik per akun, dan tidak perlu kamu hafal — pakai password manager
   dan verifikasi dua langkah.
@@ -542,7 +601,22 @@ sebulan melawan hash cepat tanpa salt.
       batal, `--maks-kandidat` sebagai batas total seluruh batch,
       formula-injection CSV, dan plaintext yang tidak boleh masuk ekspor
       walau `--tampilkan` dipakai
-- [ ] Day-4: pengerasan, dokumentasi lengkap, rilis v0.2.0
+- [x] Day-4: pengerasan, dokumentasi lengkap, rilis v0.2.0. Membereskan
+      temuan audit sore 31 Des 2026 atas kode Day-3: (a) pola papan ketik
+      gabungan run baris/kolom (`qwertyuiopasdfg`, `1qaz2wsx3edc4rfv`)
+      yang sebelumnya Skor 4/4 + profil LOLOS kini gagal skor dan profil;
+      (b) jalur ekspor divalidasi sebelum audit dimulai, jadi ekspor yang
+      salah jalur tidak lagi menghilangkan hasil audit; (c) tabrakan
+      jalur ekspor — JSON dan CSV ke berkas yang sama, atau ekspor
+      menunjuk berkas daftar hash/wordlist masukan — ditolak kode `2`
+      sebelum audit; (d) karakter format Cf (ZWSP, LRM/RLM, ALM, soft
+      hyphen, bidi, BOM) dibuang dari laporan, kecuali ZWNJ/ZWJ yang
+      dipertahankan sebagai pembentuk huruf sah. Sekalian membereskan
+      audit pagi 1 Jan 2027: walk zigzag kolom (`qazwsxedcrfvtgb`) dan
+      baris simbol shift (`!@#$%^&*()_+{}|`) yang masih lolos kini skor
+      rendah + gagal profil, dan label diawali ZWJ/ZWNJ kini ter-escape
+      dari formula-injection CSV. Semua contoh audit itu punya test
+      regresi persisnya.
 
 ## Pengembangan
 
