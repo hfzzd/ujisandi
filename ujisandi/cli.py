@@ -10,6 +10,7 @@ import argparse
 import datetime
 import getpass
 import json
+import os
 import sys
 
 from . import __version__
@@ -312,6 +313,67 @@ def _tampil_batch(hasil, tampilkan):
     return "\n".join(baris)
 
 
+def _jalur_sama(satu, dua):
+    """Dua jalur menunjuk berkas yang sama (symlink/hardlink ikut)."""
+    if os.path.realpath(satu) == os.path.realpath(dua):
+        return True
+    try:
+        return os.path.samefile(satu, dua)
+    except OSError:
+        return False
+
+
+def _validasi_jalur_ekspor(args):
+    """Periksa jalur ekspor SEBELUM audit dimulai.
+
+    Mengembalikan pesan galat, atau None bila semua jalur aman.
+    Audit batch bisa mahal (PBKDF2/scrypt), jadi jalur yang pasti
+    gagal (direktori, induk tidak ada, tidak bisa ditulis) dan
+    tabrakan jalur (JSON=CSV, atau ekspor menimpa berkas daftar
+    hash/wordlist masukan) ditolak di awal, bukan setelah audit
+    selesai dan hasilnya hilang atau masukannya tertimpa.
+    """
+    ekspor = []
+    if args.ekspor_json:
+        ekspor.append(("JSON", args.ekspor_json))
+    if args.ekspor_csv:
+        ekspor.append(("CSV", args.ekspor_csv))
+    if len(ekspor) == 2 and _jalur_sama(ekspor[0][1], ekspor[1][1]):
+        return ("--ekspor-json dan --ekspor-csv menunjuk berkas "
+                "yang sama; beri dua berkas berbeda agar yang satu "
+                "tidak menimpa yang lain")
+    masukan = [("berkas daftar hash", args.berkas)]
+    if args.wordlist:
+        masukan.append(("berkas wordlist", args.wordlist))
+    for jenis, jalur in ekspor:
+        for nama_masukan, jalur_masukan in masukan:
+            if _jalur_sama(jalur, jalur_masukan):
+                return (f"jalur ekspor {jenis} sama dengan "
+                        f"{nama_masukan} masukan; ekspor ditolak "
+                        "agar berkas masukan tidak tertimpa laporan")
+    for jenis, jalur in ekspor:
+        # Ikuti symlink: yang menentukan bisa/tidaknya ditulis
+        # adalah berkas tujuannya, bukan tautannya.
+        tujuan = os.path.realpath(jalur)
+        if os.path.isdir(tujuan):
+            return (f"jalur ekspor {jenis} adalah direktori, "
+                    "bukan berkas")
+        if os.path.exists(tujuan):
+            if not os.access(tujuan, os.W_OK):
+                return (f"berkas ekspor {jenis} tidak bisa ditulis; "
+                        "periksa izin tulisnya")
+        else:
+            induk = os.path.dirname(tujuan) or "."
+            if not os.path.isdir(induk):
+                return (f"direktori induk jalur ekspor {jenis} "
+                        "tidak ada; buat direktorinya dulu atau "
+                        "pilih jalur lain")
+            if not os.access(induk, os.W_OK):
+                return (f"direktori induk jalur ekspor {jenis} "
+                        "tidak bisa ditulis; periksa izin tulisnya")
+    return None
+
+
 def _tulis_ekspor(jalur, isi, jenis):
     """Tulis berkas ekspor; True bila berhasil."""
     try:
@@ -337,6 +399,10 @@ def _perintah_audit_batch(args):
     if args.maks_kandidat <= 0:
         print("Galat: --maks-kandidat harus lebih dari nol",
               file=sys.stderr)
+        return 2
+    galat_ekspor = _validasi_jalur_ekspor(args)
+    if galat_ekspor:
+        print(f"Galat: {galat_ekspor}.", file=sys.stderr)
         return 2
     try:
         with open(args.berkas, "r", encoding="utf-8-sig",
@@ -390,19 +456,22 @@ def _perintah_audit_batch(args):
     finally:
         if berkas is not None:
             berkas.close()
+    # Laporan terminal dicetak DULU, baru ekspor ditulis: bila
+    # penulisan ekspor tetap gagal (mis. izin berubah di tengah
+    # jalan), hasil audit yang sudah mahal dihitung tidak hilang.
+    if args.json:
+        print(json.dumps(data_laporan(hasil, tampilkan=args.tampilkan),
+                         ensure_ascii=False, indent=2))
+    else:
+        print(_tampil_batch(hasil, args.tampilkan))
     # Ekspor tidak pernah memuat plaintext, walau --tampilkan dipakai
-    # untuk keluaran terminal di bawah.
+    # untuk keluaran terminal di atas.
     if args.ekspor_json and not _tulis_ekspor(
             args.ekspor_json, ekspor_json(hasil), "JSON"):
         return 2
     if args.ekspor_csv and not _tulis_ekspor(
             args.ekspor_csv, ekspor_csv(hasil), "CSV"):
         return 2
-    if args.json:
-        print(json.dumps(data_laporan(hasil, tampilkan=args.tampilkan),
-                         ensure_ascii=False, indent=2))
-    else:
-        print(_tampil_batch(hasil, args.tampilkan))
     # Kode keluar batch: 1 ada yang ditemukan; 0 tidak ada temuan dan
     # minimal satu baris berhasil diaudit (galat sebagian tetap
     # dilaporkan); 2 semua baris galat.

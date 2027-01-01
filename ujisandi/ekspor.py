@@ -14,9 +14,10 @@ tak tepercaya. Dua bahaya yang dijaga di sini:
   dari label/pesan JSON, supaya laporan tidak bisa menyembunyikan
   atau membalik tampilan teksnya. Pengecualian eksplisit: ZWNJ
   (U+200C) dan ZWJ (U+200D) dipertahankan karena keduanya pembentuk
-  huruf yang sah dalam skrip Arab/Persia dan Indic (mis. nama orang);
-  keduanya tidak membalik arah teks dan tidak menyembunyikan awal
-  rumus dari pemeriksaan formula-injection di bawah.
+  huruf yang sah dalam skrip Arab/Persia dan Indic (mis. nama orang)
+  dan tidak membalik arah teks. Karena dipertahankan, pemeriksaan
+  formula-injection di bawah wajib mengabaikan ZWJ/ZWNJ di awal sel
+  (label "\\u200d=cmd" tetap harus di-escape seperti "=cmd").
 
 Ekspor TIDAK PERNAH memuat plaintext kata sandi yang ditemukan, walau
 keluaran terminal memakai --tampilkan; yang dicatat hanya aturan
@@ -63,7 +64,13 @@ def _sel_csv(nilai):
     if not isinstance(nilai, str):
         return nilai
     bersih = bersihkan_teks(nilai)
-    if bersih.lstrip()[:1] in _AWAL_RUMUS:
+    # Awal rumus bisa disembunyikan di balik whitespace dan/atau
+    # ZWJ/ZWNJ yang dipertahankan bersihkan_teks, dalam urutan apa
+    # pun; semuanya dilewati sebelum memeriksa karakter pertama.
+    awal = bersih
+    while awal and (awal[0].isspace() or awal[0] in _CF_DIIZINKAN):
+        awal = awal[1:]
+    if awal[:1] in _AWAL_RUMUS:
         return "'" + bersih
     return bersih
 
